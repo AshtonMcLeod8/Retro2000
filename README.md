@@ -1,4 +1,4 @@
-# Retro2000
+# Retro88
 
 A text-mode mimic of **Microsoft Windows/286 2.11** running on
 **Compaq MS-DOS 3.31G** - in one Python file, standard library only
@@ -8,7 +8,7 @@ CoCalc's plain terminal.
 ## Run it
 
 ```bash
-python3 retro2000.py
+python3 retro88.py
 ```
 
 Needs a terminal of at least 80x24 characters (Linux, macOS, Windows
@@ -36,14 +36,18 @@ Terminal, or a CoCalc terminal tab all work). Press `Ctrl+C` to bail out.
   Legal moves are marked `*`; arrows move the cursor, Enter places a
   disc, passes are automatic, and the computer plays with a
   corner-aware strategy.
+- **TERMINAL.EXE**: dial-up terminal. File -> Dial... types the ATDT
+  command, connects at 2400 baud, and logs you into the Retro BBS -
+  bulletins (B), file list (F), chat with the Operator (C), and
+  Goodbye (G) ending in NO CARRIER.
 - **COMMAND.COM**: an MS-DOS prompt inside Windows; `EXIT` returns.
-- Other files (PRACTICE.WRI, ...) answer with authentic
+- Other files (CARDFILE.EXE, PRACTICE.WRI, ...) answer with authentic
   error boxes; README.TXT opens.
 
 ## Self-test
 
 ```bash
-python3 retro2000.py --selftest
+python3 retro88.py --selftest
 ```
 
 Drives a full scripted session (boot, WIN, Run Notepad, type, End

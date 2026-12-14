@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retro2000 - a text-mode mimic of Windows/286 2.11 running on
+"""Retro88 - a text-mode mimic of Windows/286 2.11 running on
 Compaq MS-DOS 3.31G. Pure standard library, ANSI terminal UI."""
 
 import datetime
@@ -154,7 +154,7 @@ class Ctx:
                 "CONFIG.SYS": "FILES=30\r\nBUFFERS=20\r\nDEVICE=C:\\DOS\\HIMEM.SYS\r\nSTACKS=9,128\r\n",
             },
             ("WINDOWS",): {
-                "README.TXT": "Retro2000\r\n\r\nA commemorative text-mode edition of\r\nMicrosoft Windows/286 2.11\r\nrunning on Compaq MS-DOS 3.31G.\r\n\r\nType WIN at the C:\\> prompt.\r\n",
+                "README.TXT": "Retro88\r\n\r\nA text-mode tribute to\r\nMicrosoft Windows/286 2.11\r\nrunning on Compaq MS-DOS 3.31G.\r\n\r\nType WIN at the C:\\> prompt.\r\n",
             },
         }
         self.fs = {
@@ -559,7 +559,7 @@ def splash(ctx, term, keys):
     term.text((COLS - 11) // 2, 15, "Version 2.11")
     term.text((COLS - 40) // 2, 20,
               "(C)Copyright Microsoft Corp. 1985-1988")
-    term.text((COLS - 34) // 2, 22, "Retro2000 commemorative edition", CYAN)
+    term.text((COLS - 34) // 2, 22, "Retro88", CYAN)
     term.flush()
     t0 = time.time()
     while True:
@@ -571,7 +571,7 @@ def splash(ctx, term, keys):
 EXEC_MENUS = [
     ("File", ["Run...", "Command Prompt", "-", "End Session..."]),
     ("View", ["by Name", "by Date"]),
-    ("Special", ["About MS-DOS Executive...", "About Retro2000..."]),
+    ("Special", ["About MS-DOS Executive...", "About Retro88..."]),
 ]
 
 EX_X, EX_Y, EX_W, EX_H = 3, 1, 74, 21
@@ -627,13 +627,15 @@ def run_program(ctx, term, keys, name):
     elif base == "WIN.COM":
         message_box(term, keys, "Windows/286",
                     ["Windows is already running."])
+    elif base in ("TERMINAL.EXE", "TERMINAL"):
+        terminal_app(ctx, term, keys)
     elif base in ("REVERSI.EXE", "REVERSI"):
         reversi_app(ctx, term, keys)
-    elif base in ("CARDFILE.EXE", "TERMINAL.EXE",
+    elif base in ("CARDFILE.EXE",
                   "CLIPBRD.EXE", "PRACTICE.WRI"):
-        message_box(term, keys, "Retro2000",
-                    ["%s is not included in this" % base,
-                     "commemorative edition."])
+        message_box(term, keys, "Retro88",
+                    ["%s is not included in" % base,
+                     "this edition."])
     elif base == "README.TXT" or base.endswith(".TXT"):
         text = ctx.get_text(ctx.win_cwd, base) or ""
         lines = text.replace("\r\n", "\n").rstrip("\n").split("\n")
@@ -694,9 +696,9 @@ def executive(ctx, term, keys):
                             ["MS-DOS Executive",
                              "Microsoft Windows/286 Version 2.11",
                              "(C) Microsoft Corp. 1985-1988"])
-            elif menu == "Special" and item == "About Retro2000...":
-                message_box(term, keys, "About Retro2000",
-                            ["Retro2000 - a text-mode tribute",
+            elif menu == "Special" and item == "About Retro88...":
+                message_box(term, keys, "About Retro88",
+                            ["Retro88 - a text-mode tribute",
                              "to Windows/286 2.11 on",
                              "Compaq MS-DOS 3.31G."])
             sel = min(sel, max(0, len(entries) - 1))
@@ -1097,6 +1099,121 @@ def reversi_app(ctx, term, keys):
     message_box(term, keys, "Reversi", ["Game over.", result])
 
 
+BBS_BULLETINS = [
+    "01  10-12-88  Welcome to the Retro BBS!  Read me first.",
+    "02  10-14-88  System upgraded to 2400 baud. Wheee!",
+    "03  10-19-88  Lost: one mouse for a bus card. Reward offered.",
+    "04  10-21-88  Meeting of the Local BBS Users Group, Friday 8pm.",
+]
+
+BBS_FILES = [
+    "LIST.BBS      1024  Listing of this system's files",
+    "ANSI.EXE     14336  ANSI.SYS replacement, try it",
+    "FONTS.ZIP    52224  256 glorious EGA fonts",
+    "JOKES.TXT     2048  Cleaned up for family viewing",
+]
+
+BBS_CHAT = [
+    "Hello there, %n. Quite a machine you have on the other end.",
+    "2400 baud, you say? My modem barely keeps up with my thoughts.",
+    "Windows 2.11, eh? I hear it can even overlap windows now.",
+    "Well, time to tend to other callers, %n. Happy computing!",
+]
+
+
+def terminal_app(ctx, term, keys):
+    menus = [("File", ["Dial...", "Exit"])]
+
+    def render_idle():
+        term.clear()
+        box(term, 3, 1, 74, 21)
+        term.text(5, 1, " Terminal - (disconnected) ", INVERSE)
+        draw_menubar(term, menus, -1, 5, 3)
+        term.text(8, 6, "COMPAQ 2400 bps External Modem", CYAN)
+        term.text(8, 8, "Use File -> Dial... to connect to the Retro BBS.")
+        term.text(1, ROWS - 1, " ESC=Menu ", INVERSE)
+        term.flush()
+
+    while True:
+        render_idle()
+        res = menu_loop(term, keys, menus, 5, 3)
+        if res is None:
+            continue
+        item = res[1]
+        if item == "Exit":
+            return
+        if item == "Dial...":
+            number = prompt_box(term, keys, "Dial", "Phone Number:",
+                                "555-2368")
+            if not number:
+                continue
+            term.clear()
+            typed = ""
+            for ch in "ATDT" + number.strip():
+                typed += ch
+                term.text(3, 3, typed)
+                term.flush()
+                ctx.sleep(0.05)
+            ctx.sleep(0.7)
+            term.text(3, 5, "CONNECT 2400", WHITE)
+            term.flush()
+            ctx.sleep(0.9)
+
+            term.clear()
+            for i, l in enumerate([
+                "\u2554\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2557",
+                "\u2551            WELCOME TO THE RETRO BBS             \u2551",
+                "\u2551        Running RBBS-PC 5.1  -  2400 baud        \u2551",
+                "\u255a\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u255d",
+            ]):
+                term.text((COLS - 39) // 2, 3 + i, l, WHITE)
+            name = read_line(term, keys, 4, 9, "Enter your first name: ", "")
+            name = (name or "Guest").strip()[:12] or "Guest"
+            term.text(4, 11, "Hello, %s!  Press:" % name)
+            term.text(6, 12, "B - Read bulletins")
+            term.text(6, 13, "F - List files")
+            term.text(6, 14, "C - Chat with the Operator")
+            term.text(6, 15, "G - Goodbye (log off)")
+            term.text(1, ROWS - 1, " ESC=Hang up ", INVERSE)
+            chat_i = 0
+            while True:
+                k = keys.read()
+                if k in ("ESC", "QUIT"):
+                    break
+                if k in ("g", "G"):
+                    term.text(4, 17, "Thanks for calling! Disconnecting . . .")
+                    term.flush()
+                    ctx.sleep(0.8)
+                    term.text(4, 18, "NO CARRIER", RED)
+                    term.flush()
+                    ctx.sleep(1.0)
+                    break
+                if k in ("b", "B"):
+                    term.text(4, 17, " " * 60)
+                    for i, b in enumerate(BBS_BULLETINS):
+                        term.text(6, 17 + i, b)
+                    term.text(4, 22, "Press B/F/C/G to continue.")
+                    term.flush()
+                elif k in ("f", "F"):
+                    term.text(4, 17, " " * 60)
+                    for i, b in enumerate(BBS_BULLETINS):
+                        term.text(6, 17 + i, " " * len(b))
+                    for i, f in enumerate(BBS_FILES):
+                        term.text(6, 17 + i, f)
+                    term.text(4, 22, "Downloads are busy. Press B/F/C/G.")
+                    term.flush()
+                elif k in ("c", "C"):
+                    msg = BBS_CHAT[chat_i % len(BBS_CHAT)].replace("%n", name)
+                    chat_i += 1
+                    term.text(4, 17, " " * 70)
+                    term.text(4, 22, " " * 50)
+                    term.text(4, 17, "Operator: %s" % msg)
+                    if chat_i % len(BBS_CHAT) == 0:
+                        term.text(4, 22, "The Operator hung up. (G) to log off.")
+                    term.flush()
+    return
+
+
 def dos_prompt_windows(ctx, term, keys):
     term.clear()
     term.text(1, 1, "Type EXIT to return to Windows/286.", CYAN)
@@ -1130,7 +1247,7 @@ def main():
     term = Terminal()
     term.fast = fast
     if not fast and not term.ok_size():
-        print("Retro2000 needs a terminal of at least 80x24 characters.")
+        print("Retro88 needs a terminal of at least 80x24 characters.")
         print("Resize your terminal window and try again.")
         return 1
     script = None
