@@ -627,7 +627,9 @@ def run_program(ctx, term, keys, name):
     elif base == "WIN.COM":
         message_box(term, keys, "Windows/286",
                     ["Windows is already running."])
-    elif base in ("CARDFILE.EXE", "REVERSI.EXE", "TERMINAL.EXE",
+    elif base in ("REVERSI.EXE", "REVERSI"):
+        reversi_app(ctx, term, keys)
+    elif base in ("CARDFILE.EXE", "TERMINAL.EXE",
                   "CLIPBRD.EXE", "PRACTICE.WRI"):
         message_box(term, keys, "Retro2000",
                     ["%s is not included in this" % base,
@@ -939,6 +941,160 @@ def clock_app(ctx, term, keys):
         k = keys.read_timeout(1.0)
         if k:
             return
+
+
+DIRS8 = [(dr, dc) for dr in (-1, 0, 1) for dc in (-1, 0, 1) if (dr, dc) != (0, 0)]
+
+REVERSI_WEIGHTS = [
+    [120, -20, 20, 5, 5, 20, -20, 120],
+    [-20, -40, -5, -5, -5, -5, -40, -20],
+    [20, -5, 15, 3, 3, 15, -5, 20],
+    [5, -5, 3, 3, 3, 3, -5, 5],
+    [5, -5, 3, 3, 3, 3, -5, 5],
+    [20, -5, 15, 3, 3, 15, -5, 20],
+    [-20, -40, -5, -5, -5, -5, -40, -20],
+    [120, -20, 20, 5, 5, 20, -20, 120],
+]
+
+
+def reversi_flips(board, p, r, c):
+    if board[r][c] != ".":
+        return []
+    o = "O" if p == "X" else "X"
+    flips = []
+    for dr, dc in DIRS8:
+        line = []
+        rr, cc = r + dr, c + dc
+        while 0 <= rr < 8 and 0 <= cc < 8 and board[rr][cc] == o:
+            line.append((rr, cc))
+            rr += dr
+            cc += dc
+        if line and 0 <= rr < 8 and 0 <= cc < 8 and board[rr][cc] == p:
+            flips += line
+    return flips
+
+
+def reversi_moves(board, p):
+    moves = {}
+    for r in range(8):
+        for c in range(8):
+            f = reversi_flips(board, p, r, c)
+            if f:
+                moves[(r, c)] = f
+    return moves
+
+
+def reversi_app(ctx, term, keys):
+    board = [["."] * 8 for _ in range(8)]
+    board[3][3] = "O"
+    board[3][4] = "X"
+    board[4][3] = "X"
+    board[4][4] = "O"
+    human, comp = "X", "O"
+    cursor = [2, 3]
+    turn = human
+
+    def scores():
+        x = sum(row.count("X") for row in board)
+        o = sum(row.count("O") for row in board)
+        return x, o
+
+    def ai_move():
+        moves = reversi_moves(board, comp)
+        best, best_score = None, -10 ** 9
+        for (r, c), f in moves.items():
+            s = REVERSI_WEIGHTS[r][c] + 2 * len(f)
+            if s > best_score:
+                best, best_score = (r, c), s
+        if best:
+            board[best[0]][best[1]] = comp
+            for r, c in moves[best]:
+                board[r][c] = comp
+        return best
+
+    def render(status, legal):
+        term.clear()
+        box(term, 9, 1, 62, 22)
+        term.text(11, 1, " Reversi ", INVERSE)
+        for c in range(8):
+            term.text(15 + c * 5, 3, "ABCDEFGH"[c], CYAN)
+        for r in range(8):
+            term.text(11, 4 + r, str(r + 1), CYAN)
+            for c in range(8):
+                piece = board[r][c]
+                if piece == ".":
+                    ch = "*" if (r, c) in legal else "."
+                else:
+                    ch = piece
+                a = NORMAL
+                if (r, c) == tuple(cursor):
+                    a = INVERSE
+                elif piece == "X":
+                    a = WHITE
+                term.text(15 + c * 5, 4 + r, "[%s]" % ch, a)
+        x, o = scores()
+        term.text(11, 13, "You (X): %-3d   Computer (O): %-3d" % (x, o), WHITE)
+        term.text(11, 15, status[:56])
+        term.text(1, ROWS - 1,
+                  " \u2191\u2193\u2190\u2192=Move  ENTER=Place  * =legal move  ESC=Exit ",
+                  INVERSE)
+        term.flush()
+
+    status = "Your move."
+    while True:
+        legal_h = reversi_moves(board, human)
+        legal_c = reversi_moves(board, comp)
+        if not legal_h and not legal_c:
+            break
+        if turn == human and not legal_h:
+            render("You have no legal move - press ENTER to pass.", set())
+            keys.read()
+            turn = comp
+            continue
+        if turn == comp and not legal_c:
+            render("Computer passes. Your move.", legal_h)
+            ctx.sleep(0.8)
+            turn = human
+            continue
+        if turn == human:
+            render(status, legal_h)
+            k = keys.read()
+            if k in ("ESC", "QUIT"):
+                return
+            if k == "UP":
+                cursor[0] = (cursor[0] - 1) % 8
+            elif k == "DOWN":
+                cursor[0] = (cursor[0] + 1) % 8
+            elif k == "LEFT":
+                cursor[1] = (cursor[1] - 1) % 8
+            elif k == "RIGHT":
+                cursor[1] = (cursor[1] + 1) % 8
+            elif k == "ENTER":
+                mv = tuple(cursor)
+                if mv in legal_h:
+                    board[mv[0]][mv[1]] = human
+                    for r, c in legal_h[mv]:
+                        board[r][c] = human
+                    turn = comp
+                    status = "Computer is thinking . . ."
+                else:
+                    status = "Not a legal move. Look for * squares."
+        else:
+            render("Computer is thinking . . .", legal_h)
+            ctx.sleep(0.5 if not ctx.fast else 0)
+            mv = ai_move()
+            if mv:
+                status = "Computer played %s%d." % ("ABCDEFGH"[mv[1]], mv[0] + 1)
+            turn = human
+    x, o = scores()
+    if x > o:
+        result = "You win, %d to %d!" % (x, o)
+    elif o > x:
+        result = "The computer wins, %d to %d." % (o, x)
+    else:
+        result = "A draw, %d to %d." % (x, o)
+    render("Game over.", set())
+    message_box(term, keys, "Reversi", ["Game over.", result])
 
 
 def dos_prompt_windows(ctx, term, keys):

@@ -32,8 +32,12 @@ Terminal, or a CoCalc terminal tab all work). Press `Ctrl+C` to bail out.
 - **CALC.EXE**: working calculator (type digits/operators or navigate
   the keypad with arrows + Enter).
 - **CLOCK.EXE**: live clock.
+- **REVERSI.EXE**: the full game - you are X, the computer is O.
+  Legal moves are marked `*`; arrows move the cursor, Enter places a
+  disc, passes are automatic, and the computer plays with a
+  corner-aware strategy.
 - **COMMAND.COM**: an MS-DOS prompt inside Windows; `EXIT` returns.
-- Other files (REVERSI.EXE, PRACTICE.WRI, ...) answer with authentic
+- Other files (PRACTICE.WRI, ...) answer with authentic
   error boxes; README.TXT opens.
 
 ## Self-test
