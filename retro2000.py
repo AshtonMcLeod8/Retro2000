@@ -1,814 +1,1023 @@
 #!/usr/bin/env python3
-"""Retro2000 - a Windows 2000 style desktop environment built with tkinter."""
+"""Retro2000 - a text-mode mimic of Windows/286 2.11 running on
+Compaq MS-DOS 3.31G. Pure standard library, ANSI terminal UI."""
 
 import datetime
 import os
 import random
-import tkinter as tk
-from tkinter import filedialog, messagebox
+import shutil
+import sys
+import time
 
-FACE = "#d4d0c8"
-LIGHT = "#ffffff"
-SHADOW = "#808080"
-DARK = "#404040"
-DESKTOP_BG = "#3a6ea5"
-TITLE_HI = "#0a246a"
-TITLE_LO = "#a6caf0"
-TITLE_INACTIVE = "#808080"
-MENU_BG = FACE
-SELECTED = "#0a246a"
-
-FONT = ("Tahoma", 8)
-BOLD = ("Tahoma", 8, "bold")
-BIG = ("Tahoma", 16, "bold")
-MONO = ("Courier New", 10)
-BSOD_FONT = ("Courier New", 12)
+ESC = "\x1b"
 
 
-def mix(c1, c2, t):
-    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
-    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
-    return "#%02x%02x%02x" % (
-        int(r1 + (r2 - r1) * t),
-        int(g1 + (g2 - g1) * t),
-        int(b1 + (b2 - b1) * t),
-    )
+def attr(*codes):
+    return ESC + "[" + ";".join(str(c) for c in codes) + "m"
 
 
-def bevel(parent, raised=True, master=None):
-    box = tk.Frame(master or parent, bg=FACE, bd=0)
-    top_c = LIGHT if raised else DARK
-    bot_c = DARK if raised else LIGHT
-    tk.Frame(box, bg=top_c, height=1).pack(side="top", fill="x")
-    tk.Frame(box, bg=FACE, height=1).pack(side="top", fill="x")
-    mid = tk.Frame(box, bg=FACE)
-    mid.pack(side="top", fill="both", expand=True)
-    tk.Frame(box, bg=SHADOW, height=1).pack(side="bottom", fill="x")
-    tk.Frame(box, bg=bot_c, height=1).pack(side="bottom", fill="x")
-    left = tk.Frame(box, bg=top_c, width=1)
-    left.pack(side="left", fill="y")
-    tk.Frame(box, bg=FACE, width=1).pack(side="left", fill="y")
-    right = tk.Frame(box, bg=SHADOW, width=1)
-    right.pack(side="right", fill="y")
-    tk.Frame(box, bg=bot_c, width=1).pack(side="right", fill="y")
-    return box, mid
+NORMAL = attr(0, 37, 40)
+INVERSE = attr(0, 30, 47)
+CYAN = attr(0, 36, 40)
+YELLOW = attr(0, 33, 40)
+RED = attr(0, 31, 40)
+WHITE = attr(1, 37, 40)
+RESET = attr(0)
+
+COLS, ROWS = 80, 24
 
 
-def popup_menu(widget, menu):
-    x = widget.winfo_rootx()
-    y = widget.winfo_rooty() + widget.winfo_height()
-    menu.post(x, y)
+class Terminal:
+    def __init__(self):
+        size = shutil.get_terminal_size((COLS, ROWS))
+        self.cols = max(size.columns, COLS)
+        self.rows = max(size.lines, ROWS)
+        self.out = sys.stdout
 
+    def ok_size(self):
+        return shutil.get_terminal_size((COLS, ROWS)).columns >= COLS and \
+            shutil.get_terminal_size((COLS, ROWS)).lines >= ROWS
 
-class TitleBar(tk.Canvas):
-    def __init__(self, master, window, title, width=420):
-        super().__init__(master, height=18, highlightthickness=0, bg=TITLE_HI)
-        self.window = window
-        self.title = title
-        self.pack(side="top", fill="x")
-        self.bind("<Configure>", self._paint)
-        self.bind("<Button-1>", self._start_drag)
-        self.bind("<B1-Motion>", self._drag)
-
-        self.btn_close = self._make_button("\u2715", window.close, 4)
-        self.btn_max = self._make_button("\u25a1", window.toggle_maximize, 24)
-        self.btn_min = self._make_button("_", window.minimize, 44)
-
-    def _make_button(self, text, command, offset):
-        size = 16
-        box, inner = bevel(self, raised=True)
-        box.place_configure(x=offset, y=1)
-        box.configure(width=size, height=size)
-        box.pack_propagate(False)
-        lbl = tk.Label(inner, text=text, font=("Tahoma", 7, "bold"), bg=FACE, fg="black")
-        lbl.pack(fill="both", expand=True)
-        lbl.bind("<Button-1>", lambda e: command())
-        for w in (box, inner):
-            w.bind("<Button-1>", lambda e: command())
-        return box
-
-    def _paint(self, event=None):
-        self.delete("all")
-        w = self.winfo_width()
-        h = self.winfo_height()
-        for i in range(h):
-            color = mix(TITLE_HI, TITLE_LO, i / max(h - 1, 1))
-            self.create_line(0, i, w, i, fill=color)
-        self.create_text(
-            66, h // 2, text=self.title, font=BOLD, fill="white", anchor="w"
-        )
-
-    def _start_drag(self, event):
-        self.window.begin_drag(event)
-
-    def _drag(self, event):
-        self.window.do_drag(event)
-
-
-class AppWindow:
-    def __init__(self, desktop, title, width=420, height=300, resizable=False):
-        self.desktop = desktop
-        self.title = title
-        self.width = width
-        self.height = height
-        self.maximized = False
-        self.minimized_state = False
-        self.resizable = resizable
-        self.save_geom = None
-
-        self.frame, outer = bevel(desktop.content, raised=True)
-        self.frame.configure(width=width, height=height)
-        self.frame.pack_propagate(False)
-
-        self.titlebar = TitleBar(outer, self, title, width)
-        self.body = tk.Frame(outer, bg=FACE)
-        self.body.pack(side="top", fill="both", expand=True)
-
-        x = random.randint(30, max(31, desktop.width - width - 40))
-        y = random.randint(10, max(11, desktop.height - height - 60))
-        self.frame.place(x=x, y=y)
-
-        self.frame.bind("<Button-1>", lambda e: self.focus())
-        self.body.bind("<Button-1>", lambda e: self.focus())
-        self.focus()
-
-        self.task_button = tk.Button(
-            desktop.task_buttons,
-            text=title,
-            font=FONT,
-            bg=FACE,
-            relief="sunken",
-            anchor="w",
-            padx=4,
-            command=self.taskbar_click,
-        )
-        self.task_button.pack(side="left", padx=1, fill="y", pady=1)
-
-    def focus(self):
-        self.frame.lift()
-        for w in self.desktop.windows:
-            w.task_button.configure(relief="raised")
-        self.task_button.configure(relief="sunken")
-
-    def begin_drag(self, event):
-        if self.maximized:
-            return
-        self._dx = event.x
-        self._dy = event.y
-
-    def do_drag(self, event):
-        if self.maximized:
-            return
-        x = self.frame.winfo_x() + event.x - self._dx
-        y = self.frame.winfo_y() + event.y - self._dy
-        self.frame.place(x=x, y=y)
-
-    def toggle_maximize(self):
-        if not self.resizable:
-            return
-        if not self.maximized:
-            self.save_geom = (
-                self.frame.winfo_x(),
-                self.frame.winfo_y(),
-                self.frame.winfo_width(),
-                self.frame.winfo_height(),
-            )
-            self.frame.place(x=0, y=0)
-            self.frame.configure(
-                width=self.desktop.width, height=self.desktop.height
-            )
-            self.maximized = True
-        else:
-            x, y, w, h = self.save_geom
-            self.frame.place(x=x, y=y)
-            self.frame.configure(width=w, height=h)
-            self.maximized = False
-
-    def minimize(self):
-        self.save_geom = (self.frame.winfo_x(), self.frame.winfo_y(),
-                          self.frame.winfo_width(), self.frame.winfo_height())
-        self.frame.place_forget()
-        self.minimized_state = True
-        self.task_button.configure(relief="raised")
-
-    def taskbar_click(self):
-        if self.minimized_state:
-            self.minimized_state = False
-            self.frame.place(
-                x=self.save_geom[0] if self.save_geom else 40,
-                y=self.save_geom[1] if self.save_geom else 40,
-            )
-            self.focus()
-        elif self.frame.winfo_ismapped():
-            self.minimize()
-        else:
-            self.minimized_state = False
-            self.focus()
-
-    def close(self):
-        self.frame.destroy()
-        self.task_button.destroy()
-        if self in self.desktop.windows:
-            self.desktop.windows.remove(self)
-
-
-def make_menubar(parent, specs):
-    bar = tk.Frame(parent, bg=FACE)
-    bar.pack(side="top", fill="x")
-    for label, items in specs:
-        btn = tk.Label(bar, text=label, font=FONT, bg=FACE, padx=6, pady=1)
-        btn.pack(side="left")
-        menu = tk.Menu(bar, tearoff=0, bg=MENU_BG, font=FONT)
-        for text, cmd in items:
-            if text == "-":
-                menu.add_separator()
-            else:
-                menu.add_command(label=text, command=cmd)
-        def enter(e, b=btn):
-            b.configure(bg=SELECTED, fg="white")
-        def leave(e, b=btn):
-            b.configure(bg=FACE, fg="black")
-        def click(e, m=menu, b=btn):
-            popup_menu(b, m)
-        btn.bind("<Enter>", enter)
-        btn.bind("<Leave>", leave)
-        btn.bind("<Button-1>", click)
-
-
-class NotepadApp:
-    def __init__(self, desktop):
-        self.win = AppWindow(desktop, "Untitled - Notepad", 460, 340)
-        self.desktop = desktop
-        make_menubar(
-            self.win.body,
-            [
-                (
-                    "File",
-                    [
-                        ("New", self.new_file),
-                        ("Open...", self.open_file),
-                        ("Save As...", self.save_file),
-                        "-",
-                        ("Exit", self.win.close),
-                    ],
-                ),
-                ("Edit", [("Select All", self.select_all)]),
-                ("Help", [("About Notepad", self.about)]),
-            ],
-        )
-        frame, inner = bevel(self.win.body, raised=False)
-        frame.pack(side="top", fill="both", expand=True, padx=2, pady=2)
-        self.text = tk.Text(inner, font=MONO, bg="white", wrap="word", bd=0)
-        scroll = tk.Scrollbar(inner, command=self.text.yview)
-        self.text.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.text.pack(side="left", fill="both", expand=True)
-
-    def new_file(self):
-        self.text.delete("1.0", "end")
-        self.win.titlebar.title = "Untitled - Notepad"
-        self.win.titlebar._paint()
-
-    def open_file(self):
-        path = filedialog.askopenfilename(
-            filetypes=[("Text files", "*.txt"), ("All files", "*.*")]
-        )
-        if path:
-            with open(path, "r", errors="replace") as f:
-                self.text.delete("1.0", "end")
-                self.text.insert("1.0", f.read())
-            name = os.path.basename(path) + " - Notepad"
-            self.win.titlebar.title = name
-            self.win.titlebar._paint()
-
-    def save_file(self):
-        path = filedialog.asksaveasfilename(
-            defaultextension=".txt", filetypes=[("Text files", "*.txt")]
-        )
-        if path:
-            with open(path, "w") as f:
-                f.write(self.text.get("1.0", "end"))
-            name = os.path.basename(path) + " - Notepad"
-            self.win.titlebar.title = name
-            self.win.titlebar._paint()
-
-    def select_all(self):
-        self.text.tag_add("sel", "1.0", "end")
-
-    def about(self):
-        messagebox.showinfo(
-            "About Notepad",
-            "Retro2000 Notepad\n\nPart of the Retro2000 experience.",
-        )
-
-
-class PaintApp:
-    COLORS = ["black", "red", "green", "blue", "yellow", "magenta", "cyan", "white"]
-
-    def __init__(self, desktop):
-        self.win = AppWindow(desktop, "untitled - Paint", 480, 360)
-        self.color = "black"
-        bar = tk.Frame(self.win.body, bg=FACE)
-        bar.pack(side="top", fill="x", pady=2)
-        for c in self.COLORS:
-            swatch = tk.Frame(bar, bg=c, width=18, height=18, bd=1, relief="sunken")
-            swatch.pack(side="left", padx=2)
-            swatch.bind("<Button-1>", lambda e, col=c: self.pick(col))
-        clear = tk.Button(bar, text="Clear", font=FONT, command=self.clear)
-        clear.pack(side="right", padx=4)
-        frame, inner = bevel(self.win.body, raised=False)
-        frame.pack(side="top", fill="both", expand=True, padx=2, pady=2)
-        self.canvas = tk.Canvas(inner, bg="white", cursor="pencil", bd=0,
-                                highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Button-1>", self.start)
-        self.canvas.bind("<B1-Motion>", self.draw)
-
-    def pick(self, color):
-        self.color = color
+    def text(self, x, y, s, a=NORMAL):
+        if x < 0 or y < 0 or x + len(s) > self.cols or y >= self.rows:
+            s = s[: max(0, self.cols - x)]
+            if x < 0 or not s:
+                return
+        self.out.write("%s[%d;%dH%s%s%s" % (ESC, y + 1, x + 1, a, s, RESET))
 
     def clear(self):
-        self.canvas.delete("all")
+        self.out.write(ESC + "[2J" + ESC + "[H")
 
-    def start(self, event):
-        self.last = (event.x, event.y)
+    def flush(self):
+        self.out.flush()
 
-    def draw(self, event):
-        x, y = self.last
-        self.canvas.create_line(x, y, event.x, event.y, fill=self.color,
-                                width=2, capstyle="round")
-        self.last = (event.x, event.y)
+    def sleep(self, seconds):
+        if not getattr(self, "fast", False):
+            time.sleep(seconds)
 
 
-class MinesweeperApp:
-    COUNT_COLORS = {
-        1: "#0000ff", 2: "#008000", 3: "#ff0000", 4: "#000080",
-        5: "#800000", 6: "#008080", 7: "#000000", 8: "#808080",
-    }
+class KeyReader:
+    def __init__(self, script=None):
+        self.script = list(script) if script is not None else None
+        self.fd = None
+        self.old = None
 
-    def __init__(self, desktop, rows=9, cols=9, mines=10):
-        self.rows, self.cols, self.mine_count = rows, cols, mines
-        self.win = AppWindow(desktop, "Minesweeper", cols * 26 + 20, rows * 26 + 90)
-        self.first_click = True
-        self.game_over = False
-        self.flags = set()
+    def __enter__(self):
+        if self.script is None and os.name != "nt":
+            import select as _s
+            import termios
+            import tty
+            self.fd = sys.stdin.fileno()
+            self.old = termios.tcgetattr(self.fd)
+            tty.setraw(self.fd)
+        return self
 
-        top = tk.Frame(self.win.body, bg=FACE, pady=3)
-        top.pack(side="top", fill="x")
-        self.counter = tk.Label(top, text="010", font=("Courier New", 12, "bold"),
-                                bg="black", fg="red", padx=4)
-        self.counter.pack(side="left", padx=6)
-        self.face = tk.Button(top, text=":-)", font=BOLD, width=3,
-                              command=self.reset)
-        self.face.pack(side="left", padx=4)
-        self.timer = tk.Label(top, text="000", font=("Courier New", 12, "bold"),
-                              bg="black", fg="red", padx=4)
-        self.timer.pack(side="right", padx=6)
-        self.time_left = 999
-        self._tick()
+    def __exit__(self, *exc):
+        if self.old is not None:
+            import termios
+            termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old)
+        return False
 
-        self.board = tk.Frame(self.win.body, bg=FACE)
-        self.board.pack(side="top", fill="both", expand=True, padx=4, pady=4)
-        self.cells = {}
-        self.reset()
+    def read(self):
+        if self.script is not None:
+            if not self.script:
+                raise EOFError("scripted key list exhausted")
+            return self._script_name(self.script.pop(0))
+        if os.name == "nt":
+            import msvcrt
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                ch2 = msvcrt.getwch()
+                return {"H": "UP", "P": "DOWN", "K": "LEFT", "M": "RIGHT",
+                        "G": "HOME", "O": "END"}.get(ch2, "")
+            return self._name(ch)
+        ch = os.read(self.fd, 1).decode("utf-8", "replace")
+        if ch == ESC:
+            seq = ""
+            import select as _s
+            while True:
+                r, _, _ = _s.select([self.fd], [], [], 0.05)
+                if not r:
+                    break
+                seq += os.read(self.fd, 1).decode("utf-8", "replace")
+            return {"[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT",
+                    "[H": "HOME", "[F": "END"}.get(seq, "ESC" if not seq else "")
+        return self._name(ch)
 
-    def _tick(self):
-        if not self.win.body.winfo_exists():
-            return
-        if not self.game_over and not self.first_click and self.time_left > 0:
-            self.time_left -= 1
-            self.timer.configure(text="%03d" % self.time_left)
-        self.win.body.after(1000, self._tick)
+    def read_timeout(self, seconds):
+        if self.script is not None:
+            return self.script.pop(0) if self.script else None
+        if os.name == "nt":
+            import msvcrt
+            import msvcrt as m
+            t0 = time.time()
+            while time.time() - t0 < seconds:
+                if m.kbhit():
+                    return self.read()
+                time.sleep(0.05)
+            return None
+        import select as _s
+        r, _, _ = _s.select([self.fd], [], [], seconds)
+        if r:
+            return self.read()
+        return None
 
-    def reset(self):
-        self.game_over = False
-        self.first_click = True
-        self.flags = set()
-        self.mines = set()
-        self.revealed = set()
-        self.time_left = 999
-        self.face.configure(text=":-)")
-        self.counter.configure(text="%03d" % self.mine_count)
-        for child in self.board.winfo_children():
-            child.destroy()
-        self.cells = {}
-        for r in range(self.rows):
-            for c in range(self.cols):
-                btn = tk.Button(
-                    self.board, width=2, height=1, font=("Tahoma", 8, "bold"),
-                    bg=FACE, relief="raised",
-                )
-                btn.grid(row=r, column=c, padx=0, pady=0, sticky="nsew")
-                btn.bind("<Button-1>", lambda e, rc=(r, c): self.reveal(rc))
-                btn.bind("<Button-3>", lambda e, rc=(r, c): self.flag(rc))
-                self.cells[(r, c)] = btn
+    def _script_name(self, k):
+        if k.startswith(ESC) and len(k) > 1:
+            return {"[A": "UP", "[B": "DOWN", "[C": "RIGHT", "[D": "LEFT",
+                    "[H": "HOME", "[F": "END"}.get(k[1:], "")
+        return self._name(k)
 
-    def neighbors(self, rc):
-        r, c = rc
-        for dr in (-1, 0, 1):
-            for dc in (-1, 0, 1):
-                if dr == 0 and dc == 0:
-                    continue
-                nr, nc = r + dr, c + dc
-                if 0 <= nr < self.rows and 0 <= nc < self.cols:
-                    yield (nr, nc)
-
-    def place_mines(self, safe):
-        pool = [rc for rc in self.cells if rc != safe]
-        self.mines = set(random.sample(pool, self.mine_count))
-
-    def count_adjacent(self, rc):
-        return sum(1 for n in self.neighbors(rc) if n in self.mines)
-
-    def reveal(self, rc):
-        if self.game_over or rc in self.flags:
-            return
-        if self.first_click:
-            self.place_mines(rc)
-            self.first_click = False
-        if rc in self.mines:
-            self.explode(rc)
-            return
-        stack = [rc]
-        while stack:
-            cur = stack.pop()
-            if cur in self.revealed or cur in self.flags:
-                continue
-            self.revealed.add(cur)
-            btn = self.cells[cur]
-            n = self.count_adjacent(cur)
-            btn.configure(relief="flat", bg=FACE, state="disabled",
-                          disabledforeground=self.COUNT_COLORS.get(n, "black"))
-            if n == 0:
-                btn.configure(text="")
-                stack.extend(nb for nb in self.neighbors(cur) if nb not in self.mines)
-            else:
-                btn.configure(text=str(n))
-        if len(self.revealed) == self.rows * self.cols - self.mine_count:
-            self.game_over = True
-            self.face.configure(text="B-)")
-            messagebox.showinfo("Minesweeper", "You cleared the field!")
-
-    def flag(self, rc):
-        if self.game_over or rc in self.revealed:
-            return
-        if rc in self.flags:
-            self.flags.discard(rc)
-            self.cells[rc].configure(text="", bg=FACE)
-        else:
-            self.flags.add(rc)
-            self.cells[rc].configure(text="!", bg=FACE, fg="red")
-        self.counter.configure(text="%03d" % (self.mine_count - len(self.flags)))
-
-    def explode(self, rc):
-        self.game_over = True
-        self.face.configure(text="X-(")
-        for m in self.mines:
-            self.cells[m].configure(text="*", bg="#ff0000" if m == rc else FACE,
-                                    fg="black", relief="flat")
-        messagebox.showinfo("Minesweeper", "Boom! Game over.")
+    @staticmethod
+    def _name(ch):
+        if ch in ("\r", "\n"):
+            return "ENTER"
+        if ch == "\t":
+            return "TAB"
+        if ch in ("\x7f", "\x08"):
+            return "BS"
+        if ch == "\x03":
+            return "QUIT"
+        if ch == ESC:
+            return "ESC"
+        return ch
 
 
-class MyComputerApp:
-    DRIVES = [
-        ("3\u00bd Floppy (A:)", "floppy"),
-        ("(C:)", "disk"),
-        ("Data (D:)", "cd"),
-        ("Control Panel", "folder"),
-    ]
-    C_FILES = ["WINDOWS", "Program Files", "Documents and Settings", "AUTOEXEC.BAT",
-               "CONFIG.SYS", "boot.ini", "RETRO2000"]
-
-    def __init__(self, desktop):
-        self.win = AppWindow(desktop, "My Computer", 380, 260)
-        frame, inner = bevel(self.win.body, raised=False)
-        frame.pack(side="top", fill="both", expand=True, padx=2, pady=2)
-        self.listbox = tk.Listbox(inner, font=FONT, bg="white", activestyle="none")
-        scroll = tk.Scrollbar(inner, command=self.listbox.yview)
-        self.listbox.configure(yscrollcommand=scroll.set)
-        for name, _ in self.DRIVES:
-            self.listbox.insert("end", name)
-        self.listbox.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        self.listbox.bind("<Double-Button-1>", self.open_item)
-
-    def open_item(self, event):
-        sel = self.listbox.curselection()
-        if not sel:
-            return
-        name = self.listbox.get(sel[0])
-        if "(C:)" in name:
-            self.show_c()
-        elif "Control Panel" in name:
-            messagebox.showinfo("Control Panel", "All settings are already perfect.")
-        else:
-            messagebox.showerror(
-                name,
-                "Retro2000 cannot access this device.\n\nThe device is not ready.",
-            )
-
-    def show_c(self):
-        win = AppWindow(self.desktop_of(), "(C:)", 340, 220)
-        frame, inner = bevel(win.body, raised=False)
-        frame.pack(side="top", fill="both", expand=True, padx=2, pady=2)
-        lb = tk.Listbox(inner, font=FONT, bg="white", activestyle="none")
-        for item in self.C_FILES:
-            lb.insert("end", item)
-        lb.pack(fill="both", expand=True)
-        lb.bind("<Double-Button-1>", lambda e: messagebox.showinfo(
-            "Retro2000", "Access denied.\n\nThis folder is read-only nostalgia."))
-
-    def desktop_of(self):
-        return self.win.desktop
-
-
-class RecycleBinApp:
-    def __init__(self, desktop):
-        self.win = AppWindow(desktop, "Recycle Bin", 320, 200)
-        frame, inner = bevel(self.win.body, raised=False)
-        frame.pack(side="top", fill="both", expand=True, padx=2, pady=2)
-        tk.Label(inner, text="The Recycle Bin is empty.", font=FONT, bg="white",
-                 anchor="nw", padx=6, pady=6).pack(fill="both", expand=True)
-
-
-class WinverDialog:
-    def __init__(self, desktop):
-        win = AppWindow(desktop, "About Retro2000", 320, 180)
-        tk.Label(win.body, text="Retro2000", font=BIG, bg=FACE).pack(pady=(16, 2))
-        tk.Label(win.body, text="Version 5.0 (Build 2195)", font=FONT,
-                 bg=FACE).pack()
-        tk.Label(win.body, text="Copyright \u00a9 2000 Nobody, Inc.", font=FONT,
-                 bg=FACE).pack(pady=(2, 10))
-        tk.Button(win.body, text="OK", font=FONT, width=8,
-                  command=win.close).pack(pady=4)
-
-
-class RunDialog:
-    def __init__(self, desktop):
-        self.desktop = desktop
-        win = AppWindow(desktop, "Run", 320, 130)
-        self.win = win
-        tk.Label(win.body, text="Type the name of a program, and Retro2000 will "
-                 "open it for you.", font=FONT, bg=FACE, wraplength=290,
-                 justify="left").pack(anchor="w", padx=8, pady=(8, 4))
-        row = tk.Frame(win.body, bg=FACE)
-        row.pack(fill="x", padx=8)
-        tk.Label(row, text="Open:", font=FONT, bg=FACE).pack(side="left")
-        self.entry = tk.Entry(row, font=FONT, bg="white")
-        self.entry.pack(side="left", fill="x", expand=True, padx=6)
-        self.entry.focus_set()
-        self.entry.bind("<Return>", lambda e: self.run())
-        btns = tk.Frame(win.body, bg=FACE)
-        btns.pack(pady=6)
-        tk.Button(btns, text="OK", font=FONT, width=8,
-                  command=self.run).pack(side="left", padx=4)
-        tk.Button(btns, text="Cancel", font=FONT, width=8,
-                  command=win.close).pack(side="left", padx=4)
-
-    def run(self):
-        cmd = self.entry.get().strip().lower()
-        d = self.desktop
-        apps = {
-            "notepad": NotepadApp, "mspaint": PaintApp, "paint": PaintApp,
-            "winmine": MinesweeperApp, "minesweeper": MinesweeperApp,
+class Ctx:
+    def __init__(self):
+        self.fast = False
+        self.dos_cwd = []
+        self.win_cwd = ["WINDOWS"]
+        self.contents = {
+            (): {
+                "AUTOEXEC.BAT": "@ECHO OFF\r\nPROMPT $p$g\r\nPATH C:\\DOS;C:\\WINDOWS\r\nSET TEMP=C:\\TEMP\r\nMOUSE.COM\r\n",
+                "CONFIG.SYS": "FILES=30\r\nBUFFERS=20\r\nDEVICE=C:\\DOS\\HIMEM.SYS\r\nSTACKS=9,128\r\n",
+            },
+            ("WINDOWS",): {
+                "README.TXT": "Retro2000\r\n\r\nA commemorative text-mode edition of\r\nMicrosoft Windows/286 2.11\r\nrunning on Compaq MS-DOS 3.31G.\r\n\r\nType WIN at the C:\\> prompt.\r\n",
+            },
         }
-        if cmd in apps:
-            apps[cmd](d)
-        elif cmd == "winver":
-            WinverDialog(d)
-        elif cmd == "bsod":
-            self.win.close()
-            d.show_bsod()
-        elif cmd:
-            messagebox.showerror(
-                "Run",
-                "Cannot find the file '%s' (or one of its components).\n"
-                "Make sure the path and filename are correct." % cmd,
-            )
-        self.win.close()
+        self.fs = {
+            "COMMAND.COM": (25307, " 8-11-88"),
+            "AUTOEXEC.BAT": (141, " 8-11-88"),
+            "CONFIG.SYS": (87, " 8-11-88"),
+            "MOUSE.COM": (56467, " 8-11-88"),
+            "WIN.COM": (69312, " 8-11-88"),
+            "WINDOWS": {
+                "WIN.COM": (69312, " 8-11-88"),
+                "WIN200.OVL": (814400, " 8-11-88"),
+                "NOTEPAD.EXE": (21712, " 9-14-88"),
+                "CALC.EXE": (26976, " 9-14-88"),
+                "CLOCK.EXE": (8160, " 9-14-88"),
+                "CARDFILE.EXE": (37936, " 9-14-88"),
+                "REVERSI.EXE": (15552, " 9-14-88"),
+                "TERMINAL.EXE": (45904, " 9-14-88"),
+                "CLIPBRD.EXE": (14336, " 9-14-88"),
+                "PRACTICE.WRI": (40185, " 9-14-88"),
+                "README.TXT": (364, " 9-14-88"),
+            },
+            "DOS": {
+                "FORMAT.COM": (11743, " 8-11-88"),
+                "CHKDSK.COM": (16400, " 8-11-88"),
+                "DISKCOPY.COM": (4520, " 8-11-88"),
+                "EDLIN.EXE": (7526, " 8-11-88"),
+                "MORE.COM": (313, " 8-11-88"),
+                "SORT.EXE": (1911, " 8-11-88"),
+                "HIMEM.SYS": (11312, " 8-11-88"),
+            },
+            "TEMP": {},
+        }
+
+    def sleep(self, seconds):
+        if not self.fast:
+            time.sleep(seconds)
+
+    def dir_dict(self, cwd):
+        d = self.fs
+        for part in cwd:
+            d = d[part]
+        return d
+
+    def get_text(self, cwd, name):
+        cont = self.contents.get(tuple(cwd), {})
+        return cont.get(name)
 
 
-class Desktop:
-    def __init__(self, root):
-        self.root = root
-        self.windows = []
-        self.width = 900
-        self.height = 580
+def box(term, x, y, w, h, title=None, double=True, title_inv=True):
+    if double:
+        tl, tr, bl, br, hh, vv = "\u2554", "\u2557", "\u255a", "\u255d", "\u2550", "\u2551"
+    else:
+        tl, tr, bl, br, hh, vv = "\u250c", "\u2510", "\u2514", "\u2518", "\u2500", "\u2502"
+    term.text(x, y, tl + hh * (w - 2) + tr)
+    for i in range(1, h - 1):
+        term.text(x, y + i, vv)
+        term.text(x + w - 1, y + i, vv)
+        term.text(x + 1, y + i, " " * (w - 2))
+    term.text(x, y + h - 1, bl + hh * (w - 2) + br)
+    if title:
+        t = " %s " % title
+        tx = x + max(1, (w - len(t)) // 2)
+        term.text(tx, y, t, INVERSE if title_inv else CYAN)
 
-        root.title("Retro2000")
-        root.configure(bg=FACE)
-        root.resizable(False, False)
 
-        self.taskbar = tk.Frame(root, bg=FACE, height=30)
-        self.taskbar.pack(side="bottom", fill="x")
-        self.taskbar.pack_propagate(False)
+def message_box(term, keys, title, lines, buttons=("OK",)):
+    w = min(max(max(len(l) for l in lines + [title]) + 8, 32), 76)
+    h = len(lines) + 4
+    x = (COLS - w) // 2
+    y = (ROWS - h) // 2 - 1
+    box(term, x, y, w, h, title)
+    for i, l in enumerate(lines):
+        term.text(x + (w - len(l)) // 2, y + 2 + i, l)
+    sel = 0
 
-        self.area = tk.Frame(root, bg=FACE)
-        self.area.pack(side="top", fill="both", expand=True)
+    def draw_buttons():
+        widths = [len(b) + 4 for b in buttons]
+        total = sum(widths) + 2 * (len(buttons) - 1)
+        bx = x + (w - total) // 2
+        for i, b in enumerate(buttons):
+            label = "[ %s ]" % b
+            term.text(bx, y + h - 2, label, INVERSE if i == sel else NORMAL)
+            bx += widths[i] + 2
 
-        self.content = tk.Frame(self.area, bg=DESKTOP_BG, height=580)
-        self.content.pack(side="top", fill="both", expand=True)
-        self.content.pack_propagate(False)
+    draw_buttons()
+    term.flush()
+    while True:
+        k = keys.read()
+        if k == "ENTER":
+            return sel
+        if k == "ESC":
+            return -1
+        if k in ("LEFT", "UP") and len(buttons) > 1:
+            sel = (sel - 1) % len(buttons)
+            draw_buttons()
+            term.flush()
+        if k in ("RIGHT", "DOWN") and len(buttons) > 1:
+            sel = (sel + 1) % len(buttons)
+            draw_buttons()
+            term.flush()
 
-        self.build_taskbar()
-        self.build_icons()
-        self.build_start_menu()
 
-    def build_taskbar(self):
-        start_box, start_inner = bevel(self.taskbar, raised=True)
-        start_box.configure(width=60, height=26)
-        start_box.pack(side="left", padx=2, pady=2)
-        start_box.pack_propagate(False)
-        tk.Label(start_inner, text="\u25a0 Start", font=BOLD, bg=FACE).pack(
-            fill="both", expand=True)
-        start_box.bind("<Button-1>", lambda e: self.toggle_start())
-        start_inner.bind("<Button-1>", lambda e: self.toggle_start())
+def prompt_box(term, keys, title, label, default=""):
+    w = max(len(title) + 8, len(label) + 16, 40)
+    h = 6
+    x = (COLS - w) // 2
+    y = (ROWS - h) // 2 - 1
+    box(term, x, y, w, h, title)
+    term.text(x + 3, y + 2, label)
+    term.text(x + 3 + len(label) + 1, y + 2, default)
+    term.text(x + 3, y + 4, "[ OK ]", INVERSE)
+    term.flush()
+    return read_line(term, keys, x + 3 + len(label) + 1, y + 2, "", default)
 
-        self.tray, tray_inner = bevel(self.taskbar, raised=False)
-        self.tray.configure(width=90, height=26)
-        self.tray.pack(side="right", padx=2, pady=2)
-        self.tray.pack_propagate(False)
-        self.clock = tk.Label(tray_inner, text="", font=FONT, bg=FACE)
-        self.clock.pack(expand=True)
-        self.update_clock()
 
-        self.task_buttons = tk.Frame(self.taskbar, bg=FACE)
-        self.task_buttons.pack(side="left", fill="both", expand=True, padx=2)
+def read_line(term, keys, x, y, prompt="", default=""):
+    buf = default
+    term.text(x, y, prompt + buf, NORMAL)
+    term.flush()
+    while True:
+        k = keys.read()
+        if k == "ENTER":
+            return buf
+        if k == "ESC":
+            return None
+        if k == "QUIT":
+            return None
+        if k == "BS":
+            buf = buf[:-1]
+        elif len(k) == 1 and " " <= k <= "~":
+            buf += k
+        term.text(x, y, " " * (len(prompt) + len(buf) + 2))
+        term.text(x, y, prompt + buf, NORMAL)
+        term.flush()
 
-    def update_clock(self):
-        self.clock.configure(text=datetime.datetime.now().strftime("%H:%M"))
-        self.root.after(10000, self.update_clock)
 
-    def build_icons(self):
-        icons = [
-            ("\U0001f5a5", "My Computer", MyComputerApp),
-            ("\U0001f4c1", "My Documents", None),
-            ("\U0001f5d1", "Recycle Bin", RecycleBinApp),
-            ("\U0001f4dd", "Notepad", NotepadApp),
-            ("\U0001f3a8", "Paint", PaintApp),
-            ("\U0001f4a3", "Minesweeper", MinesweeperApp),
-        ]
-        self.icon_labels = []
-        for i, (glyph, name, app) in enumerate(icons):
-            holder = tk.Frame(self.content, bg=DESKTOP_BG)
-            holder.place(x=14, y=14 + i * 76)
-            icon = tk.Label(holder, text=glyph, font=("Segoe UI Emoji", 22),
-                            bg=DESKTOP_BG, fg="white")
-            icon.pack()
-            label = tk.Label(holder, text=name, font=FONT, bg=DESKTOP_BG, fg="white")
-            label.pack()
-            for w in (holder, icon, label):
-                w.bind("<Double-Button-1>", lambda e, a=app, n=name: self.launch(a, n))
-                w.bind("<Button-1>", lambda e, l=label: self.select_icon(l))
-            self.icon_labels.append(label)
+def draw_menubar(term, menus, active, x, y):
+    cx = x
+    for i, (name, _) in enumerate(menus):
+        label = name
+        term.text(cx, y, label, INVERSE if i == active else NORMAL)
+        cx += len(label) + 4
 
-    def select_icon(self, label):
-        for l in self.icon_labels:
-            l.configure(bg=SELECTED if l is label else DESKTOP_BG)
-        self.content.focus_set()
 
-    def launch(self, app_class, name):
-        if app_class is None:
-            messagebox.showinfo(name, "This folder is empty.")
+def menu_loop(term, keys, menus, x, y):
+    idx = 0
+    offsets = []
+    cx = x
+    for name, _ in menus:
+        offsets.append(cx)
+        cx += len(name) + 4
+    while True:
+        draw_menubar(term, menus, idx, x, y)
+        term.flush()
+        k = keys.read()
+        if k == "ESC" or k == "QUIT":
+            draw_menubar(term, menus, -1, x, y)
+            term.flush()
+            return None
+        if k == "LEFT":
+            idx = (idx - 1) % len(menus)
+        elif k == "RIGHT":
+            idx = (idx + 1) % len(menus)
+        elif k in ("ENTER", "DOWN", "UP"):
+            res = dropdown(term, keys, menus[idx][1], offsets[idx], y + 1)
+            draw_menubar(term, menus, -1, x, y)
+            term.flush()
+            if res is not None:
+                return (menus[idx][0], res)
+        elif k == "TAB":
+            idx = (idx + 1) % len(menus)
+
+
+def dropdown(term, keys, items, x, y):
+    labels = [i for i in items if i != "-"]
+    w = max(len(i) for i in items if i != "-") + 6
+    h = len(items) + 2
+    box(term, x, y, w, h, double=False)
+    order = [i for i, it in enumerate(items) if it != "-"]
+    sel_pos = 0
+
+    def draw_items():
+        for i, it in enumerate(items):
+            if it == "-":
+                term.text(x + 1, y + 1 + i, "\u2500" * (w - 2))
+            else:
+                term.text(x + 3, y + 1 + i, it,
+                          INVERSE if order[sel_pos] == i else NORMAL)
+        term.flush()
+
+    draw_items()
+    while True:
+        k = keys.read()
+        if k == "ESC":
+            return None
+        if k == "UP":
+            sel_pos = (sel_pos - 1) % len(order)
+            draw_items()
+        elif k == "DOWN":
+            sel_pos = (sel_pos + 1) % len(order)
+            draw_items()
+        elif k == "ENTER":
+            return items[order[sel_pos]]
+
+
+def fmt_size(n):
+    return str(n).rjust(7)
+
+
+def boot(ctx, term, keys):
+    term.clear()
+    term.flush()
+    ctx.sleep(0.6)
+    lines = [
+        (4, "COMPAQ PERSONAL COMPUTER 286"),
+        (5, "ROM BIOS  Version 1.09.C"),
+        (7, "640K Base Memory"),
+    ]
+    for y, l in lines:
+        term.text(20, y, l, WHITE)
+    term.flush()
+    ctx.sleep(0.5)
+    if not ctx.fast:
+        for k in range(64, 641, 32):
+            term.text(20, 8, "%dK Extended Memory Test" % (k * 4), WHITE)
+            term.flush()
+            time.sleep(0.01)
+        term.text(20, 8, "2048K Extended Memory OK   ", WHITE)
+    else:
+        term.text(20, 8, "2048K Extended Memory OK", WHITE)
+    term.flush()
+    ctx.sleep(0.6)
+    term.text(30, 11, "Starting MS-DOS ...", NORMAL)
+    term.flush()
+    ctx.sleep(0.8)
+
+    now = datetime.datetime.now()
+    term.text(4, 14, "Current date is %s %s" %
+              (now.strftime("%a"), now.strftime("%m-%d-%Y")))
+    term.flush()
+    read_line(term, keys, 4, 15, "Enter new date (mm-dd-yy): ")
+    term.text(4, 17, "Current time is %s" % now.strftime("%H:%M:%S.00"))
+    term.flush()
+    read_line(term, keys, 4, 18, "Enter new time: ")
+    term.clear()
+    banner = [
+        "The COMPAQ Personal Computer DOS",
+        "Version 3.31G",
+        "",
+        "(C)Copyright Compaq Computer Corporation 1982, 1988",
+        "(C)Copyright Microsoft Corporation 1981, 1988",
+    ]
+    for i, l in enumerate(banner):
+        term.text(4, 1 + i, l)
+    term.flush()
+    ctx.sleep(1.2)
+
+
+def path_str(cwd):
+    return "C:\\" + "\\".join(cwd)
+
+
+def dos_dir_lines(ctx, cwd):
+    d = ctx.dir_dict(cwd)
+    out = [" Volume in drive C is COMPAQ_286",
+           " Directory of  " + path_str(cwd), ""]
+    dirs = sorted(k for k, v in d.items() if isinstance(v, dict))
+    files = sorted(k for k, v in d.items() if not isinstance(v, dict))
+    for name in dirs:
+        out.append(" %-8s     <DIR>         %s   12:00p" %
+                   (name.split(".")[0], d[name] and " 3-11-88" or " 3-11-88"))
+    for name in files:
+        size, date = d[name]
+        parts = name.split(".")
+        base = parts[0][:8]
+        ext = parts[1][:3] if len(parts) > 1 else ""
+        out.append(" %-8s %-3s %s %s  12:00p" % (base, ext, fmt_size(size), date))
+    total = sum(v[0] for k, v in d.items() if not isinstance(v, dict))
+    n_files = len(files)
+    n_dirs = len(dirs)
+    out += ["", " %d File(s)   %d bytes" % (n_files, total),
+            "            1047552 bytes free"]
+    return out
+
+
+def print_lines(term, keys, lines, page=18):
+    for i, l in enumerate(lines):
+        term.text(1, (i % page) + 1, " " * (COLS - 2))
+        term.text(1, (i % page) + 1, l)
+        term.flush()
+        if (i + 1) % page == 0 and i + 1 < len(lines):
+            term.text(1, ROWS - 1, " Press any key to continue . . . ")
+            term.flush()
+            keys.read()
+            term.text(1, ROWS - 1, " " * (COLS - 2))
+            term.text(1, 1, " " * (COLS - 2))
+    term.flush()
+
+
+def dos_execute(ctx, term, keys, line):
+    parts = line.strip().split()
+    if not parts:
+        return ""
+    cmd = parts[0].upper()
+    arg = parts[1] if len(parts) > 1 else ""
+    cwd = ctx.dos_cwd
+
+    def show(lines):
+        print_lines(term, keys, lines)
+
+    if cmd == "DIR":
+        show(dos_dir_lines(ctx, cwd))
+    elif cmd == "CLS":
+        term.clear()
+        term.flush()
+    elif cmd == "VER":
+        show(["", "MS-DOS Version 3.31G", ""])
+    elif cmd == "DATE":
+        now = datetime.datetime.now()
+        show(["Current date is %s %s" %
+              (now.strftime("%a"), now.strftime("%m-%d-%Y"))])
+        read_line(term, keys, 1, 3, "Enter new date (mm-dd-yy): ")
+    elif cmd == "TIME":
+        now = datetime.datetime.now()
+        show(["Current time is %s" % now.strftime("%H:%M:%S.00")])
+        read_line(term, keys, 1, 3, "Enter new time: ")
+    elif cmd == "TYPE":
+        if not arg:
+            show(["Required parameter missing"])
+        else:
+            name = arg.upper()
+            text = ctx.get_text(cwd, name)
+            if text is None:
+                show(["File not found - %s" % name])
+            else:
+                show(text.replace("\r\n", "\n").rstrip("\n").split("\n"))
+    elif cmd == "CD":
+        if not arg:
+            show([path_str(cwd)])
+        elif arg == "\\":
+            ctx.dos_cwd = []
+        elif arg == "..":
+            if cwd:
+                ctx.dos_cwd.pop()
+        else:
+            target = arg.upper()
+            d = ctx.dir_dict(cwd)
+            if target in d and isinstance(d[target], dict):
+                ctx.dos_cwd.append(target)
+            else:
+                show(["Invalid directory"])
+    elif cmd == "PROMPT":
+        pass
+    elif cmd == "HELP":
+        show(["Available commands:",
+              "  DIR CLS VER DATE TIME TYPE CD WIN EXIT",
+              "",
+              "Type WIN to start Windows/286 2.11."])
+    elif cmd == "WIN":
+        return "win"
+    elif cmd == "EXIT":
+        return "quit"
+    else:
+        show(["Bad command or file name"])
+    return ""
+
+
+def dos_prompt_line(term, keys, ctx):
+    prompt = path_str(ctx.dos_cwd) + ">"
+    term.text(1, 1, " " * (COLS - 2))
+    term.text(1, ROWS - 2, " " * (COLS - 2))
+    term.text(1, ROWS - 2, prompt, WHITE)
+    term.flush()
+    line = read_line(term, keys, 1 + len(prompt), ROWS - 2, "")
+    return line or ""
+
+
+def dos_session(ctx, term, keys):
+    while True:
+        line = dos_prompt_line(term, keys, ctx)
+        action = dos_execute(ctx, term, keys, line)
+        if action == "win":
+            return "win"
+        if action == "quit":
+            return "quit"
+
+
+def splash(ctx, term, keys):
+    term.clear()
+    art = [
+        "\u2588\u2588\u2557    \u2588\u2588\u2557\u2588\u2588\u2557\u2588\u2588\u2588\u2557   \u2588\u2588\u2557",
+        "\u2588\u2588\u2551    \u2588\u2588\u2551\u2588\u2588\u2551\u2588\u2588\u2588\u2588\u2557  \u2588\u2588\u2551",
+        "\u2588\u2588\u2551 \u2588\u2557 \u2588\u2588\u2551\u2588\u2588\u2551\u2588\u2588\u2554\u2588\u2588\u2557 \u2588\u2588\u2551",
+        "\u2588\u2588\u2551\u2588\u2588\u2588\u2557\u2588\u2588\u2551\u2588\u2588\u2551\u2588\u2588\u2551\u255a\u2588\u2588\u2557\u2588\u2588\u2551",
+        "\u255a\u2588\u2588\u2554\u2588\u2588\u2588\u2554\u255d\u2588\u2588\u2551\u2588\u2588\u2551 \u255a\u2588\u2588\u2588\u2588\u2551",
+        " \u255a\u2550\u255d\u255a\u2550\u255d \u255a\u2550\u255d\u255a\u2550\u255d  \u255a\u2550\u2550\u2550\u255d",
+    ]
+    for i, l in enumerate(art):
+        term.text((COLS - len(l)) // 2, 4 + i, l, WHITE)
+    box(term, (COLS - 46) // 2, 12, 46, 6)
+    term.text((COLS - 26) // 2, 14, "The Microsoft Windows/286", WHITE)
+    term.text((COLS - 11) // 2, 15, "Version 2.11")
+    term.text((COLS - 40) // 2, 20,
+              "(C)Copyright Microsoft Corp. 1985-1988")
+    term.text((COLS - 34) // 2, 22, "Retro2000 commemorative edition", CYAN)
+    term.flush()
+    t0 = time.time()
+    while True:
+        k = keys.read_timeout(0.5 if not ctx.fast else 0.01)
+        if k or (ctx.fast and time.time() - t0 > 0.1):
+            break
+
+
+EXEC_MENUS = [
+    ("File", ["Run...", "Command Prompt", "-", "End Session..."]),
+    ("View", ["by Name", "by Date"]),
+    ("Special", ["About MS-DOS Executive...", "About Retro2000..."]),
+]
+
+EX_X, EX_Y, EX_W, EX_H = 3, 1, 74, 21
+
+
+def exec_entries(ctx, cwd, sort_key):
+    d = ctx.dir_dict(cwd)
+    dirs = sorted(k for k, v in d.items() if isinstance(v, dict))
+    files = [(k, v) for k, v in d.items() if not isinstance(v, dict)]
+    if sort_key == "by Date":
+        files.sort(key=lambda kv: kv[1][1])
+    else:
+        files.sort(key=lambda kv: kv[0])
+    return [(n, True, 0, " 3-11-88") for n in dirs] + \
+           [(n, False, v[0], v[1]) for n, v in files]
+
+
+def render_exec(term, ctx, cwd, entries, sel, bar_active=False, bar_idx=0):
+    term.clear()
+    box(term, EX_X, EX_Y, EX_W, EX_H)
+    title = " MS-DOS Executive "
+    term.text(EX_X + 2, EX_Y, title, INVERSE)
+    draw_menubar(term, EXEC_MENUS, bar_idx if bar_active else -1, EX_X + 2, EX_Y + 2)
+    drive_y = EX_Y + 3
+    term.text(EX_X + 3, drive_y, "A:    B:    ")
+    term.text(EX_X + 3 + 12, drive_y, "C:", INVERSE)
+    list_y = EX_Y + 5
+    max_rows = EX_Y + EX_H - 4 - list_y
+    for i, (name, is_dir, size, date) in enumerate(entries[:max_rows]):
+        if is_dir:
+            line = name.ljust(14) + "<DIR>"
+        else:
+            line = name.ljust(14) + fmt_size(size) + "  " + date
+        term.text(EX_X + 3, list_y + i, line.ljust(EX_W - 7),
+                  INVERSE if i == sel else NORMAL)
+    term.text(EX_X + 3, EX_Y + EX_H - 2,
+              ("C:\\" + "\\".join(cwd)).ljust(EX_W - 6), CYAN)
+    hint = " \u2191\u2193=Select  ENTER=Open  ESC=Menu  (type WIN at DOS to exit) "
+    term.text(1, ROWS - 1, hint[: COLS - 2], INVERSE)
+    term.flush()
+
+
+def run_program(ctx, term, keys, name):
+    base = name.strip().upper()
+    if base in ("NOTEPAD.EXE", "NOTEPAD"):
+        notepad_app(ctx, term, keys)
+    elif base in ("CALC.EXE", "CALC"):
+        calc_app(ctx, term, keys)
+    elif base in ("CLOCK.EXE", "CLOCK"):
+        clock_app(ctx, term, keys)
+    elif base == "COMMAND.COM":
+        dos_prompt_windows(ctx, term, keys)
+    elif base == "WIN.COM":
+        message_box(term, keys, "Windows/286",
+                    ["Windows is already running."])
+    elif base in ("CARDFILE.EXE", "REVERSI.EXE", "TERMINAL.EXE",
+                  "CLIPBRD.EXE", "PRACTICE.WRI"):
+        message_box(term, keys, "Retro2000",
+                    ["%s is not included in this" % base,
+                     "commemorative edition."])
+    elif base == "README.TXT" or base.endswith(".TXT"):
+        text = ctx.get_text(ctx.win_cwd, base) or ""
+        lines = text.replace("\r\n", "\n").rstrip("\n").split("\n")
+        message_box(term, keys, base, lines[:8] or ["(empty)"])
+    else:
+        message_box(term, keys, "MS-DOS Executive",
+                    ["Cannot run %s." % name.strip(),
+                     "The file is not executable,",
+                     "or is not part of this edition."])
+
+
+def executive(ctx, term, keys):
+    cwd = list(ctx.win_cwd)
+    sort_key = "by Name"
+    sel = 0
+    entries = exec_entries(ctx, cwd, sort_key)
+    while True:
+        render_exec(term, ctx, cwd, entries, sel)
+        k = keys.read()
+        if k == "UP":
+            sel = max(0, sel - 1)
+        elif k == "DOWN":
+            sel = min(len(entries) - 1, sel + 1)
+        elif k == "QUIT":
+            return "end"
+        elif k in ("ENTER", "RIGHT"):
+            if not entries:
+                continue
+            name, is_dir, _, _ = entries[sel]
+            if is_dir:
+                cwd.append(name)
+                sel = 0
+                entries = exec_entries(ctx, cwd, sort_key)
+            else:
+                run_program(ctx, term, keys, name)
+                entries = exec_entries(ctx, cwd, sort_key)
+        elif k in ("ESC", "F10"):
+            res = menu_loop(term, keys, EXEC_MENUS, EX_X + 2, EX_Y + 2)
+            if res is None:
+                continue
+            menu, item = res
+            if menu == "File" and item == "Run...":
+                name = prompt_box(term, keys, "Run", "Program Name:")
+                if name and name.strip():
+                    run_program(ctx, term, keys, name.strip())
+            elif menu == "File" and item == "Command Prompt":
+                dos_prompt_windows(ctx, term, keys)
+            elif menu == "File" and item == "End Session...":
+                r = message_box(term, keys, "MS-DOS Executive",
+                                ["This will end your Windows session."],
+                                buttons=("OK", "Cancel"))
+                if r == 0:
+                    return "end"
+            elif menu == "View" and item in ("by Name", "by Date"):
+                sort_key = item
+            elif menu == "Special" and item == "About MS-DOS Executive...":
+                message_box(term, keys, "About MS-DOS Executive",
+                            ["MS-DOS Executive",
+                             "Microsoft Windows/286 Version 2.11",
+                             "(C) Microsoft Corp. 1985-1988"])
+            elif menu == "Special" and item == "About Retro2000...":
+                message_box(term, keys, "About Retro2000",
+                            ["Retro2000 - a text-mode tribute",
+                             "to Windows/286 2.11 on",
+                             "Compaq MS-DOS 3.31G."])
+            sel = min(sel, max(0, len(entries) - 1))
+
+
+def notepad_app(ctx, term, keys, filename=None, text=""):
+    lines = text.split("\n") if text else [""]
+    cy, cx = 0, 0
+    name = filename or "(untitled)"
+    modified = False
+    menus = [("File", ["New", "Save...", "Exit"])]
+
+    def render():
+        term.clear()
+        x, y, w, h = 3, 1, 74, 21
+        box(term, x, y, w, h)
+        star = " *" if modified else ""
+        term.text(x + 2, y, " Notepad - %s%s " % (name, star), INVERSE)
+        draw_menubar(term, menus, -1, x + 2, y + 2)
+        inner_h = h - 5
+        for i in range(inner_h):
+            ln = lines[i] if i < len(lines) else ""
+            ln = ln[: w - 6]
+            term.text(x + 2, y + 3 + i, ln.ljust(w - 4))
+        cur = lines[cy][: w - 6] if cy < len(lines) else ""
+        ch = cur[cx] if cx < len(cur) else " "
+        term.text(x + 2 + cx, y + 3 + cy, ch, INVERSE)
+        term.text(1, ROWS - 1,
+                  " \u2191\u2193\u2190\u2192=Cursor  ENTER=New line  BS=Delete  ESC=Menu ",
+                  INVERSE)
+        term.flush()
+
+    while True:
+        render()
+        k = keys.read()
+        w_max = 70
+        if k in ("UP", "DOWN", "LEFT", "RIGHT"):
+            if k == "UP":
+                cy = max(0, cy - 1)
+                cx = min(cx, len(lines[cy]))
+            elif k == "DOWN":
+                cy = min(len(lines) - 1, cy + 1)
+                cx = min(cx, len(lines[cy]))
+            elif k == "LEFT":
+                if cx > 0:
+                    cx -= 1
+                elif cy > 0:
+                    cy -= 1
+                    cx = len(lines[cy])
+            elif k == "RIGHT":
+                if cx < len(lines[cy]):
+                    cx += 1
+                elif cy < len(lines) - 1:
+                    cy += 1
+                    cx = 0
+        elif k == "ENTER":
+            rest = lines[cy][cx:]
+            lines[cy] = lines[cy][:cx]
+            lines.insert(cy + 1, rest)
+            cy += 1
+            cx = 0
+            modified = True
+        elif k == "BS":
+            if cx > 0:
+                lines[cy] = lines[cy][:cx - 1] + lines[cy][cx:]
+                cx -= 1
+                modified = True
+            elif cy > 0:
+                cx = len(lines[cy - 1])
+                lines[cy - 1] += lines.pop(cy)
+                cy -= 1
+                modified = True
+        elif k in ("ESC",):
+            res = menu_loop(term, keys, menus, 5, 3)
+            if res is None:
+                continue
+            item = res[1]
+            if item == "New":
+                lines = [""]
+                cy = cx = 0
+                name = "(untitled)"
+                modified = False
+            elif item == "Save...":
+                fname = prompt_box(term, keys, "Save As", "File Name:",
+                                   "UNTITLED.TXT")
+                if fname:
+                    fname = fname.strip().upper()
+                    if "." not in fname:
+                        fname += ".TXT"
+                    content = "\r\n".join(lines) + "\r\n"
+                    ctx.dir_dict(ctx.win_cwd)[fname] = (len(content), " 3-11-88")
+                    ctx.contents.setdefault(tuple(ctx.win_cwd), {})[fname] = content
+                    name = fname
+                    modified = False
+            elif item == "Exit":
+                return
+        elif k == "QUIT":
             return
-        app_class(self)
-
-    def build_start_menu(self):
-        self.menu = tk.Menu(
-            self.root, tearoff=0, bg=MENU_BG, font=FONT,
-            activebackground=SELECTED, activeforeground="white",
-        )
-        programs = tk.Menu(self.menu, tearoff=0, bg=MENU_BG, font=FONT,
-                           activebackground=SELECTED, activeforeground="white")
-        accessories = tk.Menu(programs, tearoff=0, bg=MENU_BG, font=FONT,
-                              activebackground=SELECTED, activeforeground="white")
-        accessories.add_command(label="Notepad", command=lambda: NotepadApp(self))
-        accessories.add_command(label="Paint", command=lambda: PaintApp(self))
-        accessories.add_command(label="Minesweeper",
-                                command=lambda: MinesweeperApp(self))
-        programs.add_cascade(label="Accessories", menu=accessories)
-        programs.add_command(label="Windows Explorer",
-                             command=lambda: MyComputerApp(self))
-        self.menu.add_cascade(label="Programs", menu=programs)
-        self.menu.add_command(label="Documents", state="disabled")
-        self.menu.add_command(label="Settings", command=self.control_panel)
-        self.menu.add_command(label="Help", command=self.help_dialog)
-        self.menu.add_command(label="Run...", command=lambda: RunDialog(self))
-        self.menu.add_separator()
-        self.menu.add_command(label="Shut Down...", command=self.shutdown_dialog)
-
-    def toggle_start(self):
-        x = self.taskbar.winfo_rootx() + 4
-        y = self.taskbar.winfo_rooty() - 190
-        self.menu.post(x, y)
-
-    def control_panel(self):
-        messagebox.showinfo("Control Panel", "Display, Sounds, Mouse...\n\n"
-                            "Everything is set exactly how you remember it.")
-
-    def help_dialog(self):
-        messagebox.showinfo("Retro2000 Help",
-                            "Double-click desktop icons to open programs.\n"
-                            "Drag windows by their title bars.\n"
-                            "Right-click Minesweeper tiles to place flags.\n"
-                            "Try Run... with: notepad, mspaint, winmine, winver.")
-
-    def shutdown_dialog(self):
-        win = AppWindow(self, "Shut Down Retro2000", 300, 150)
-        tk.Label(win.body, text="What do you want the computer to do?",
-                 font=FONT, bg=FACE).pack(pady=(14, 8))
-        btns = tk.Frame(win.body, bg=FACE)
-        btns.pack()
-        tk.Button(btns, text="Shut down", font=FONT, width=10,
-                  command=lambda: self.power_off(win)).pack(side="left", padx=4)
-        tk.Button(btns, text="Restart", font=FONT, width=10,
-                  command=lambda: self.restart(win)).pack(side="left", padx=4)
-        tk.Button(btns, text="Cancel", font=FONT, width=10,
-                  command=win.close).pack(side="left", padx=4)
-
-    def power_off(self, win):
-        win.close()
-        for w in list(self.windows):
-            w.close()
-        screen = tk.Frame(self.root, bg="black")
-        screen.place(x=0, y=0, relwidth=1, relheight=1)
-        tk.Label(screen, bg="black", fg="#ffa500",
-                 text="\nIt is now safe to turn off\nyour computer.\n",
-                 font=("Tahoma", 18, "bold"), justify="center").pack(expand=True)
-        tk.Label(screen, bg="black", fg="#666666",
-                 text="(click anywhere to boot again)", font=FONT).pack(
-            side="bottom", pady=12)
-        screen.bind("<Button-1>", lambda e: (screen.destroy(), self.restart(None)))
-
-    def restart(self, win):
-        if win is not None:
-            win.close()
-        for w in list(self.windows):
-            w.close()
-        self.root.destroy()
-        main()
-
-    def show_bsod(self):
-        for w in list(self.windows):
-            w.close()
-        text = (
-            "\n\n\n\n"
-            "              A problem has been detected and Retro2000 has been shut\n"
-            "              down to prevent damage to your computer.\n\n"
-            "              NOSTALGIA_OVERFLOW\n\n"
-            "              If this is the first time you've seen this Stop error\n"
-            "              screen, rewind your memories and try again. If this\n"
-            "              screen appears again, insert a floppy disk.\n\n\n"
-            "              Beginning dump of physical memory ...\n"
-            "              Physical memory dump complete.\n\n"
-            "              Press any key (or click) to continue _"
-        )
-        screen = tk.Frame(self.root, bg="#0000aa")
-        screen.place(x=0, y=0, relwidth=1, relheight=1)
-        tk.Label(screen, text=text, font=BSOD_FONT, bg="#0000aa", fg="white",
-                 justify="left").pack(expand=True)
-        screen.bind("<Button-1>", lambda e: screen.destroy())
-        screen.bind("<Key>", lambda e: screen.destroy())
-        screen.focus_set()
+        elif len(k) == 1 and " " <= k <= "~":
+            if cx <= w_max:
+                lines[cy] = lines[cy][:cx] + k + lines[cy][cx:]
+                cx += 1
+                modified = True
 
 
-def boot_splash(root, done):
-    screen = tk.Frame(root, bg="black")
-    screen.place(x=0, y=0, relwidth=1, relheight=1)
-    screen.lift()
-    tk.Label(screen, text="Retro2000", font=("Tahoma", 34, "bold"),
-             bg="black", fg="#3a6ea5").pack(expand=True)
-    tk.Label(screen, text="\u00a9 2000 Nobody, Inc.", font=FONT,
-             bg="black", fg="#808080").pack(side="bottom", pady=16)
-    bar_bg = tk.Frame(screen, bg="black", width=260, height=14, bd=1,
-                      relief="solid")
-    bar_bg.pack(side="bottom", pady=20)
-    bar_bg.pack_propagate(False)
-    bar = tk.Frame(bar_bg, bg="#3a6ea5", width=0, height=10)
-    bar.place(x=1, y=1)
+CALC_LABELS = [
+    ["C", "(", ")", "/"],
+    ["7", "8", "9", "*"],
+    ["4", "5", "6", "-"],
+    ["1", "2", "3", "+"],
+    ["0", ".", "=", "%"],
+]
 
-    def grow(step=0):
-        if step > 40:
-            screen.destroy()
-            done()
+
+def calc_app(ctx, term, keys):
+    disp = "0"
+    acc = None
+    op = None
+    fresh = True
+    pr, pc = 0, 0
+
+    def evaluate(a, o, b):
+        try:
+            if o == "+":
+                r = a + b
+            elif o == "-":
+                r = a - b
+            elif o == "*":
+                r = a * b
+            elif o == "/":
+                r = a / b if b != 0 else None
+            elif o == "%":
+                r = a % b if b != 0 else None
+            else:
+                r = b
+        except Exception:
+            r = None
+        return r
+
+    def fmt(v):
+        if v is None:
+            return "E"
+        if abs(v) > 1e12:
+            return "E"
+        if v == int(v) and abs(v) < 1e12:
+            return str(int(v))
+        return ("%.10f" % v).rstrip("0").rstrip(".")
+
+    def press(key):
+        nonlocal disp, acc, op, fresh
+        if key == "C":
+            disp, acc, op, fresh = "0", None, None, True
+        elif disp == "E" and key != "C":
             return
-        bar.configure(width=int(256 * step / 40))
-        root.after(50, lambda: grow(step + 1))
+        elif key in "0123456789":
+            if fresh:
+                disp = key
+                fresh = False
+            elif len(disp) < 12:
+                disp = disp + key if disp != "0" else key
+        elif key == ".":
+            if fresh:
+                disp, fresh = "0.", False
+            elif "." not in disp:
+                disp += "."
+        elif key in "+-*/%":
+            if op and not fresh:
+                acc = evaluate(acc, op, float(disp))
+                disp = fmt(acc)
+            else:
+                acc = float(disp) if acc is None else acc
+            op = key
+            fresh = True
+            if disp == "E":
+                acc, op, fresh = None, None, True
+        elif key == "(":
+            disp = "(" + disp if not disp.startswith("(") else disp[1:]
+        elif key == ")":
+            disp = disp[1:] if disp.startswith("(") else disp
+        elif key == "=":
+            if op and acc is not None and not fresh:
+                try:
+                    val = float(disp.replace("(", "").replace(")", ""))
+                    r = evaluate(acc, op, val)
+                except ValueError:
+                    r = None
+                disp = fmt(r)
+                acc, op, fresh = None, None, True
 
-    grow()
+    def render():
+        term.clear()
+        x, y, w, h = 27, 4, 26, 14
+        box(term, x, y, w, h)
+        term.text(x + 2, y, " Calculator ", INVERSE)
+        d = disp[-14:].rjust(w - 4)
+        term.text(x + 2, y + 2, d, INVERSE)
+        for r, row in enumerate(CALC_LABELS):
+            for c, lab in enumerate(row):
+                bx = x + 3 + c * 5
+                by = y + 4 + r
+                term.text(bx, by, " %s " % lab.center(2),
+                          INVERSE if (r, c) == (pr, pc) else NORMAL)
+        term.text(1, ROWS - 1,
+                  " Type digits/operators  \u2191\u2193\u2190\u2192=Move  ENTER=Press  ESC=Exit ",
+                  INVERSE)
+        term.flush()
+
+    while True:
+        render()
+        k = keys.read()
+        if k == "ESC" or k == "QUIT":
+            return
+        elif k == "UP":
+            pr = (pr - 1) % len(CALC_LABELS)
+        elif k == "DOWN":
+            pr = (pr + 1) % len(CALC_LABELS)
+        elif k == "LEFT":
+            pc = (pc - 1) % 4
+        elif k == "RIGHT":
+            pc = (pc + 1) % 4
+        elif k == "ENTER":
+            press(CALC_LABELS[pr][pc])
+        elif len(k) == 1:
+            if k in "0123456789.=+-*/%()" or k.upper() == "C":
+                press(k.upper() if k in "cC" else k)
+
+
+def clock_app(ctx, term, keys):
+    for _ in range(2 if ctx.fast else 100000):
+        term.clear()
+        box(term, 25, 7, 30, 10)
+        term.text(28, 7, " Clock ", INVERSE)
+        now = datetime.datetime.now()
+        t = now.strftime("%H:%M:%S")
+        term.text(40 - len(t) // 2 - 10, 11, t, WHITE)
+        d = now.strftime("%a %m-%d-%Y")
+        term.text(40 - len(d) // 2, 13, d)
+        term.text(1, ROWS - 1, " ESC=Exit ".ljust(COLS - 2), INVERSE)
+        term.flush()
+        if ctx.fast:
+            ctx.sleep(0.01)
+        k = keys.read_timeout(1.0)
+        if k:
+            return
+
+
+def dos_prompt_windows(ctx, term, keys):
+    term.clear()
+    term.text(1, 1, "Type EXIT to return to Windows/286.", CYAN)
+    term.flush()
+    while True:
+        line = dos_prompt_line(term, keys, ctx)
+        parts = line.strip().split()
+        if parts and parts[0].upper() == "EXIT":
+            return
+        if parts and parts[0].upper() == "WIN":
+            term.text(1, 1, "Windows is already running. Type EXIT to return. " + " " * 10)
+            term.flush()
+            continue
+        dos_execute(ctx, term, keys, line)
+
+
+def windows_session(ctx, term, keys):
+    splash(ctx, term, keys)
+    while True:
+        result = executive(ctx, term, keys)
+        if result == "end":
+            term.clear()
+            term.text(20, 10, "Windows session ended.", CYAN)
+            term.flush()
+            ctx.sleep(0.8)
+            return
 
 
 def main():
-    root = tk.Tk()
-    root.geometry("900x640")
-    desktop = Desktop(root)
+    fast = "--selftest" in sys.argv
+    term = Terminal()
+    term.fast = fast
+    if not fast and not term.ok_size():
+        print("Retro2000 needs a terminal of at least 80x24 characters.")
+        print("Resize your terminal window and try again.")
+        return 1
+    script = None
+    if fast:
+        script = os.environ.get("RETRO_SCRIPT", "")
+        script = list(script) if script else DEFAULT_SCRIPT[:]
+    ctx = Ctx()
+    ctx.fast = fast
+    with KeyReader(script) as keys:
+        boot(ctx, term, keys)
+        state = "dos"
+        while True:
+            if state == "dos":
+                action = dos_session(ctx, term, keys)
+                state = "windows" if action == "win" else "quit"
+            elif state == "windows":
+                windows_session(ctx, term, keys)
+                state = "dos"
+            else:
+                break
+        term.clear()
+        term.text(1, 1, "Thanks for visiting 1988. Press ENTER to close.")
+        term.flush()
+        if not fast:
+            keys.read()
+    return 0
 
-    def reveal():
-        pass
 
-    boot_splash(root, reveal)
-    root.mainloop()
+DEFAULT_SCRIPT = [
+    "\r", "\r",
+    "w", "i", "n", "\r",
+    "x",
+    ESC, "\r", "\r",
+    "N", "O", "T", "E", "P", "A", "D", ".", "E", "X", "E", "\r",
+    "h", "e", "l", "l", "o", " ", "r", "e", "t", "r", "o", "\r",
+    ESC, "\r",
+    ESC + "[B", ESC + "[B", "\r",
+    ESC, "\r",
+    ESC + "[B", ESC + "[B", "\r", "\r",
+    "V", "E", "R", "\r",
+    "E", "X", "I", "T", "\r",
+]
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

@@ -1,7 +1,9 @@
 # Retro2000
 
-A Windows 2000 style desktop environment that runs in a single Python file,
-using only the standard library (tkinter).
+A text-mode mimic of **Microsoft Windows/286 2.11** running on
+**Compaq MS-DOS 3.31G** - in one Python file, standard library only
+(no tkinter, no dependencies). Works in any terminal, including
+CoCalc's plain terminal.
 
 ## Run it
 
@@ -9,19 +11,42 @@ using only the standard library (tkinter).
 python3 retro2000.py
 ```
 
-Requires Python 3 with tkinter (included in the standard Windows and macOS
-Python installers; on Debian/Ubuntu: `sudo apt install python3-tk`).
+Needs a terminal of at least 80x24 characters (Linux, macOS, Windows
+Terminal, or a CoCalc terminal tab all work). Press `Ctrl+C` to bail out.
 
-## What works
+## What happens
 
-- Boot splash with progress bar
-- Desktop icons (double-click to launch): My Computer, Recycle Bin, Notepad,
-  Paint, Minesweeper
-- Draggable windows with gradient title bars, minimize / maximize / close
-- Taskbar with Start button, Start menu (Programs > Accessories), window
-  buttons, and a live clock
-- Working apps: Notepad (open/save real text files), Paint (color swatches,
-  freehand drawing), Minesweeper (9x9, flags, timer, smiley reset)
-- My Computer with a fake C: drive listing, Run dialog (try `winver`,
-  `notepad`, `mspaint`, `winmine`), Shut Down screen, and a hidden surprise
-  if you type `bsod` into Run
+1. **Boot**: COMPAQ 286 ROM BIOS, memory count, `Starting MS-DOS ...`,
+   date/time prompts, and the COMPAQ Personal Computer DOS 3.31G banner.
+2. **DOS prompt**: `C:\>` with working `DIR`, `CLS`, `VER`, `DATE`,
+   `TIME`, `TYPE`, `CD`, `HELP`, `WIN`, `EXIT` commands over a fake C: drive.
+3. **Type `WIN`**: Windows/286 2.11 splash, then the MS-DOS Executive.
+
+## Inside Windows/286
+
+- **MS-DOS Executive**: keyboard-driven file list (arrows + Enter),
+  menu bar (File / View / Special) with ESC or F10.
+- **File menu**: Run..., Command Prompt, End Session...
+- **NOTEPAD.EXE**: a real text editor (arrow keys, Enter, Backspace,
+  Save into the fake C: drive - your file then shows up in DIR).
+- **CALC.EXE**: working calculator (type digits/operators or navigate
+  the keypad with arrows + Enter).
+- **CLOCK.EXE**: live clock.
+- **COMMAND.COM**: an MS-DOS prompt inside Windows; `EXIT` returns.
+- Other files (REVERSI.EXE, PRACTICE.WRI, ...) answer with authentic
+  error boxes; README.TXT opens.
+
+## Self-test
+
+```bash
+python3 retro2000.py --selftest
+```
+
+Drives a full scripted session (boot, WIN, Run Notepad, type, End
+Session, VER, EXIT) and exits 0 on success.
+
+## Why text mode?
+
+The original plan was a tkinter GUI, but tkinter is not available on
+CoCalc. This edition uses only ANSI escape codes and stdlib, so it runs
+anywhere Python runs.
