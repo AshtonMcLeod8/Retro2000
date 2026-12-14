@@ -19,7 +19,8 @@ Terminal, or a CoCalc terminal tab all work). Press `Ctrl+C` to bail out.
 1. **Boot**: COMPAQ 286 ROM BIOS, memory count, `Starting MS-DOS ...`,
    date/time prompts, and the COMPAQ Personal Computer DOS 3.31G banner.
 2. **DOS prompt**: `C:\>` with working `DIR`, `CLS`, `VER`, `DATE`,
-   `TIME`, `TYPE`, `CD`, `HELP`, `WIN`, `EXIT` commands over a fake C: drive.
+   `TIME`, `TYPE`, `CD`, `HELP`, `WIN`, `EXIT` commands over a fake C: drive,
+   plus `A:` / `C:` drive switching (drive A holds the WordStar Setup disk).
 3. **Type `WIN`**: Windows/286 2.11 splash, then the MS-DOS Executive.
 
 ## Inside Windows/286
@@ -40,8 +41,18 @@ Terminal, or a CoCalc terminal tab all work). Press `Ctrl+C` to bail out.
   command, connects at 2400 baud, and logs you into the Retro BBS -
   bulletins (B), file list (F), chat with the Operator (C), and
   Goodbye (G) ending in NO CARRIER.
+- **CARDFILE.EXE**: the classic index-card file. Type to edit the
+  current card, ESC opens the Card menu to Add, Delete, flip to the
+  Next or Previous card, and everything saves to CARDFILE.CRD.
+- **WordStar 4.0**: put the Setup disk to work - type
+  `A:\SETUP.EXE` at the DOS prompt and run the installer. Afterwards
+  `WS` (or `C:\WS4\WS.EXE`, or WS.EXE in the MS-DOS Executive) starts
+  the real thing: Pg/Ln/Col status, the ruler line, and authentic
+  WordStar commands - the diamond (`^E ^X ^S ^D`) moves the cursor,
+  `^G` deletes a character, `^Y` deletes a line, `^KS` saves,
+  `^KD` saves and exits, `^KQ` quits without saving.
 - **COMMAND.COM**: an MS-DOS prompt inside Windows; `EXIT` returns.
-- Other files (CARDFILE.EXE, PRACTICE.WRI, ...) answer with authentic
+- Other files (CLIPBRD.EXE, PRACTICE.WRI, ...) answer with authentic
   error boxes; README.TXT opens.
 
 ## Self-test

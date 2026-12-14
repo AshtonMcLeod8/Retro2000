@@ -148,6 +148,7 @@ class Ctx:
         self.fast = False
         self.dos_cwd = []
         self.win_cwd = ["WINDOWS"]
+        self.drive = "C"
         self.contents = {
             (): {
                 "AUTOEXEC.BAT": "@ECHO OFF\r\nPROMPT $p$g\r\nPATH C:\\DOS;C:\\WINDOWS\r\nSET TEMP=C:\\TEMP\r\nMOUSE.COM\r\n",
@@ -187,13 +188,17 @@ class Ctx:
             },
             "TEMP": {},
         }
+        self.fs_a = {
+            "SETUP.EXE": (25076, "10-18-88"),
+        }
 
     def sleep(self, seconds):
         if not self.fast:
             time.sleep(seconds)
 
     def dir_dict(self, cwd):
-        d = self.fs
+        base = self.fs if self.drive == "C" else self.fs_a
+        d = base
         for part in cwd:
             d = d[part]
         return d
@@ -413,14 +418,15 @@ def boot(ctx, term, keys):
     ctx.sleep(1.2)
 
 
-def path_str(cwd):
-    return "C:\\" + "\\".join(cwd)
+def path_str(ctx, cwd):
+    return ctx.drive + ":\\" + "\\".join(cwd)
 
 
 def dos_dir_lines(ctx, cwd):
     d = ctx.dir_dict(cwd)
-    out = [" Volume in drive C is COMPAQ_286",
-           " Directory of  " + path_str(cwd), ""]
+    vol = "WORDSTAR_SETUP" if ctx.drive == "A" else "COMPAQ_286"
+    out = [" Volume in drive %s is %s" % (ctx.drive, vol),
+           " Directory of  " + path_str(ctx, cwd), ""]
     dirs = sorted(k for k, v in d.items() if isinstance(v, dict))
     files = sorted(k for k, v in d.items() if not isinstance(v, dict))
     for name in dirs:
@@ -454,6 +460,24 @@ def print_lines(term, keys, lines, page=18):
     term.flush()
 
 
+def resolve_prog(ctx, tok):
+    t = tok.strip().upper().replace("/", "\\")
+    if not t or t.endswith(":"):
+        return None
+    name = t.split("\\")[-1]
+    if name == "SETUP.EXE":
+        if t.startswith("A:"):
+            return "setup"
+        if ctx.drive == "A" and ":" not in t and "\\" not in t:
+            return "setup"
+        return None
+    if name in ("WS", "WS.EXE"):
+        if "WS4" in ctx.fs:
+            return "wordstar"
+        return "missing"
+    return None
+
+
 def dos_execute(ctx, term, keys, line):
     parts = line.strip().split()
     if not parts:
@@ -465,6 +489,26 @@ def dos_execute(ctx, term, keys, line):
     def show(lines):
         print_lines(term, keys, lines)
 
+    if cmd in ("A:", "B:", "C:"):
+        if cmd == "B:":
+            show(["Not ready reading drive B:", "",
+                  "Abort, Retry, Fail?"])
+        else:
+            ctx.drive = cmd[0]
+            ctx.dos_cwd = []
+            term.clear()
+            term.flush()
+        return ""
+    prog = resolve_prog(ctx, cmd)
+    if prog == "setup":
+        setup_app(ctx, term, keys)
+        return ""
+    if prog == "wordstar":
+        wordstar_app(ctx, term, keys)
+        return ""
+    if prog == "missing":
+        show(["File not found"])
+        return ""
     if cmd == "DIR":
         show(dos_dir_lines(ctx, cwd))
     elif cmd == "CLS":
@@ -493,7 +537,7 @@ def dos_execute(ctx, term, keys, line):
                 show(text.replace("\r\n", "\n").rstrip("\n").split("\n"))
     elif cmd == "CD":
         if not arg:
-            show([path_str(cwd)])
+            show([path_str(ctx, cwd)])
         elif arg == "\\":
             ctx.dos_cwd = []
         elif arg == "..":
@@ -511,6 +555,10 @@ def dos_execute(ctx, term, keys, line):
     elif cmd == "HELP":
         show(["Available commands:",
               "  DIR CLS VER DATE TIME TYPE CD WIN EXIT",
+              "  A:  C:            switch drives (B: has no disk)",
+              "",
+              "Put the WordStar Setup disk in drive A and type",
+              "A:\\SETUP.EXE to install WordStar 4.0, then type WS.",
               "",
               "Type WIN to start Windows/286 2.11."])
     elif cmd == "WIN":
@@ -523,7 +571,7 @@ def dos_execute(ctx, term, keys, line):
 
 
 def dos_prompt_line(term, keys, ctx):
-    prompt = path_str(ctx.dos_cwd) + ">"
+    prompt = path_str(ctx, ctx.dos_cwd) + ">"
     term.text(1, 1, " " * (COLS - 2))
     term.text(1, ROWS - 2, " " * (COLS - 2))
     term.text(1, ROWS - 2, prompt, WHITE)
@@ -616,6 +664,21 @@ def render_exec(term, ctx, cwd, entries, sel, bar_active=False, bar_idx=0):
 
 def run_program(ctx, term, keys, name):
     base = name.strip().upper()
+    tail = base.split("\\")[-1]
+    if tail == "SETUP.EXE":
+        setup_app(ctx, term, keys, from_windows=True)
+        return
+    if tail in ("WS", "WS.EXE"):
+        if "WS4" in ctx.fs:
+            wordstar_app(ctx, term, keys)
+        else:
+            message_box(term, keys, "WordStar",
+                        ["WordStar is not installed.",
+                         "Type A:\\SETUP.EXE at the DOS prompt."])
+        return
+    if tail == "CARDFILE.EXE":
+        cardfile_app(ctx, term, keys)
+        return
     if base in ("NOTEPAD.EXE", "NOTEPAD"):
         notepad_app(ctx, term, keys)
     elif base in ("CALC.EXE", "CALC"):
@@ -631,8 +694,7 @@ def run_program(ctx, term, keys, name):
         terminal_app(ctx, term, keys)
     elif base in ("REVERSI.EXE", "REVERSI"):
         reversi_app(ctx, term, keys)
-    elif base in ("CARDFILE.EXE",
-                  "CLIPBRD.EXE", "PRACTICE.WRI"):
+    elif base in ("CLIPBRD.EXE", "PRACTICE.WRI"):
         message_box(term, keys, "Retro88",
                     ["%s is not included in" % base,
                      "this edition."])
@@ -1212,6 +1274,319 @@ def terminal_app(ctx, term, keys):
                         term.text(4, 22, "The Operator hung up. (G) to log off.")
                     term.flush()
     return
+
+
+WS_FILES = [
+    ("WS.EXE", 54848),
+    ("WSMSGS.OVR", 38144),
+    ("WSOVLY1.OVR", 31232),
+    ("WSHELP.OVR", 42880),
+]
+
+
+def setup_app(ctx, term, keys, from_windows=False):
+    if "WS4" in ctx.fs:
+        msg = ["WordStar 4.0 is already installed in C:\\WS4.",
+               "Start it by typing WS at the DOS prompt."]
+        if from_windows:
+            message_box(term, keys, "WordStar Setup", msg)
+        else:
+            term.clear()
+            for i, l in enumerate(msg):
+                term.text(4, 3 + i, l)
+            term.text(4, 6, "Press any key to continue . . . ")
+            term.flush()
+            keys.read()
+        return
+    term.clear()
+    box(term, 8, 4, 64, 12)
+    term.text(10, 4, " WordStar 4.0 Installation ", INVERSE)
+    term.text(10, 6, "Welcome to the WordStar 4.0 installation program.")
+    term.text(10, 7, "This program copies WordStar to your fixed disk.")
+    term.flush()
+    read_line(term, keys, 10, 10, "Install to directory: ", "C:\\WS4")
+    term.text(10, 12, " " * 56)
+    term.text(10, 12, "Insert the WordStar Program disk in drive A,")
+    term.text(10, 13, "then press any key.")
+    term.flush()
+    keys.read()
+    term.clear()
+    box(term, 8, 4, 64, 16)
+    term.text(10, 4, " WordStar 4.0 Installation ", INVERSE)
+    for i, (name, size) in enumerate(WS_FILES):
+        term.text(10, 6 + i * 2, "Copying %s  . . ." % name)
+        term.flush()
+        ctx.sleep(0.5)
+        term.text(10, 7 + i * 2, "         %d bytes copied" % size)
+        term.flush()
+    ctx.fs["WS4"] = {name: (size, "12-14-88") for name, size in WS_FILES}
+    term.text(10, 14, "Installation complete.")
+    term.text(10, 16, "WordStar 4.0 is now in C:\\WS4.")
+    term.text(10, 17, "Type WS to start WordStar.")
+    term.text(10, 19, "Press any key to continue . . . ")
+    term.flush()
+    if from_windows:
+        keys.read_timeout(1.5)
+    else:
+        keys.read()
+
+
+def wordstar_app(ctx, term, keys, filename="LETTER.DOC"):
+    lines = [""]
+    cy, cx = 0, 0
+    modified = False
+    status = ""
+    pending_k = False
+
+    def do_save():
+        content = "\r\n".join(lines) + "\r\n"
+        ctx.fs.setdefault("WS4", {})[filename] = (len(content), "12-14-88")
+        ctx.contents.setdefault(("WS4",), {})[filename] = content
+        return "Saved to C:\\WS4\\%s" % filename
+
+    def render():
+        term.clear()
+        head = ("C:\\WS4\\%s%s" % (filename, "*" if modified else "")).ljust(44)
+        term.text(1, 0, head, INVERSE)
+        pos = "Pg 1  Ln %-3d Col %-3d" % (cy + 1, cx + 1)
+        term.text(COLS - 1 - len(pos), 0, pos, INVERSE)
+        for i in range(20):
+            ln = (lines[i] if i < len(lines) else "")[: 76]
+            term.text(2, 1 + i, ln.ljust(77))
+        cur = lines[cy][:76] if cy < len(lines) else ""
+        ch = cur[cx] if cx < len(cur) else " "
+        term.text(2 + cx, 1 + cy, ch, INVERSE)
+        ruler = "L" + "----!----" * 8 + "----R"
+        term.text(2, 21, ruler[:77], CYAN)
+        hint = "^KS=Save  ^KD=Save+Exit  ^KQ=Quit  ^Y=Del line  ^G=Del char"
+        term.text(1, 22, " " + (status + "  " + hint)[:78], INVERSE)
+        if pending_k:
+            term.text(1, 22, " ^K", RED)
+        term.flush()
+
+    while True:
+        render()
+        if pending_k:
+            k = keys.read()
+            pending_k = False
+            if k in ("s", "S", "\x13"):
+                status = do_save()
+                modified = False
+            elif k in ("d", "D", "\x04"):
+                do_save()
+                return
+            elif k in ("q", "Q", "\x11"):
+                r = message_box(term, keys, "WordStar",
+                                ["Quit without saving?"],
+                                buttons=("OK", "Cancel"))
+                if r == 0:
+                    return
+                status = ""
+            else:
+                status = "Unknown ^K command."
+            continue
+        k = keys.read()
+        w_max = 74
+        if k in ("UP", "\x05"):
+            cy = max(0, cy - 1)
+            cx = min(cx, len(lines[cy]))
+        elif k in ("DOWN", "\x18"):
+            cy = min(len(lines) - 1, cy + 1)
+            cx = min(cx, len(lines[cy]))
+        elif k in ("LEFT", "\x13"):
+            if cx > 0:
+                cx -= 1
+            elif cy > 0:
+                cy -= 1
+                cx = len(lines[cy])
+        elif k in ("RIGHT", "\x04"):
+            if cx < len(lines[cy]):
+                cx += 1
+            elif cy < len(lines) - 1:
+                cy += 1
+                cx = 0
+        elif k == "ENTER":
+            rest = lines[cy][cx:]
+            lines[cy] = lines[cy][:cx]
+            lines.insert(cy + 1, rest)
+            cy += 1
+            cx = 0
+            modified = True
+        elif k == "BS":
+            if cx > 0:
+                lines[cy] = lines[cy][:cx - 1] + lines[cy][cx:]
+                cx -= 1
+                modified = True
+            elif cy > 0:
+                cx = len(lines[cy - 1])
+                lines[cy - 1] += lines.pop(cy)
+                cy -= 1
+                modified = True
+        elif k == "\x19":
+            if len(lines) > 1:
+                lines.pop(cy)
+                cy = min(cy, len(lines) - 1)
+                cx = min(cx, len(lines[cy]))
+                modified = True
+        elif k == "\x07":
+            if cx < len(lines[cy]):
+                lines[cy] = lines[cy][:cx] + lines[cy][cx + 1:]
+            elif cy < len(lines) - 1:
+                lines[cy] += lines.pop(cy + 1)
+            modified = True
+        elif k == "\x0b":
+            pending_k = True
+        elif k == "ESC":
+            status = "Use ^KQ to quit, ^KD to save and exit."
+        elif k == "QUIT":
+            return
+        elif len(k) == 1 and " " <= k <= "~":
+            if cx <= w_max:
+                lines[cy] = lines[cy][:cx] + k + lines[cy][cx:]
+                cx += 1
+                modified = True
+
+
+def cardfile_load(ctx):
+    text = ctx.contents.get(("WINDOWS",), {}).get("CARDFILE.CRD")
+    cards = []
+    if text:
+        for line in text.replace("\r\n", "\n").rstrip("\n").split("\n"):
+            if line.startswith(">>> "):
+                cards.append({"title": line[4:], "lines": []})
+            elif cards:
+                cards[-1]["lines"].append(line)
+    if not cards:
+        cards = [{"title": "Retro BBS",
+                  "lines": ["555-2368", "2400 baud", "The Operator waits."]}]
+    return cards
+
+
+def cardfile_app(ctx, term, keys):
+    cards = cardfile_load(ctx)
+    cur = 0
+    cx, cy = 0, 0
+    status = ""
+
+    def save():
+        out = []
+        for c in cards:
+            out.append(">>> " + c["title"])
+            out.extend(c["lines"])
+        text = "\r\n".join(out) + "\r\n"
+        ctx.fs["WINDOWS"]["CARDFILE.CRD"] = (len(text), " 3-11-88")
+        ctx.contents.setdefault(("WINDOWS",), {})["CARDFILE.CRD"] = text
+
+    def render():
+        term.clear()
+        box(term, 3, 1, 74, 21)
+        term.text(5, 1, " Cardfile - CARDFILE.CRD ", INVERSE)
+        card = cards[cur]
+        term.text(5, 3, (" " + card["title"] + " ").ljust(60), INVERSE)
+        for i in range(5):
+            ln = card["lines"][i][: 58] if i < len(card["lines"]) else ""
+            term.text(6, 4 + i, ln.ljust(58))
+        body = card["lines"]
+        cur_line = body[cy] if cy < len(body) else ""
+        ch = cur_line[cx] if cx < len(cur_line) else " "
+        term.text(6 + cx, 4 + cy, ch, INVERSE)
+        idx_y = 11
+        for j in range(len(cards)):
+            pos = (cur + j) % len(cards)
+            marker = "\u2591\u2591\u2591" if pos == cur else "   "
+            term.text(6, idx_y + j, marker + " " + cards[pos]["title"][:50],
+                      CYAN if pos == cur else NORMAL)
+            if idx_y + j > 19:
+                break
+        term.text(5, 20, " " + (status + "  " +
+                  "Type=Edit  ESC=Menu")[:68], INVERSE)
+        term.flush()
+
+    while True:
+        render()
+        k = keys.read()
+        if k in ("ESC",):
+            save()
+            menus = [("Card", ["Add...", "Delete", "-", "Next", "Previous",
+                               "Exit"])]
+            res = menu_loop(term, keys, menus, 5, 3)
+            if res is None:
+                continue
+            item = res[1]
+            if item == "Add...":
+                title = prompt_box(term, keys, "Add", "Index Line:", "")
+                if title and title.strip():
+                    cards.insert(cur + 1,
+                                 {"title": title.strip()[:40], "lines": [""]})
+                    cur += 1
+                    cx = cy = 0
+            elif item == "Delete":
+                if len(cards) > 1:
+                    cards.pop(cur)
+                    cur %= len(cards)
+                    cx = cy = 0
+            elif item == "Next":
+                cur = (cur + 1) % len(cards)
+                cx = cy = 0
+            elif item == "Previous":
+                cur = (cur - 1) % len(cards)
+                cx = cy = 0
+            elif item == "Exit":
+                save()
+                return
+        elif k == "QUIT":
+            save()
+            return
+        elif k == "ENTER":
+            line = cards[cur]["lines"][cy] if cy < len(cards[cur]["lines"]) else ""
+            rest = line[cx:]
+            if cy < len(cards[cur]["lines"]):
+                cards[cur]["lines"][cy] = line[:cx]
+                cards[cur]["lines"].insert(cy + 1, rest)
+            else:
+                cards[cur]["lines"].append("")
+            cy += 1
+            cx = 0
+            save()
+        elif k == "BS":
+            body = cards[cur]["lines"]
+            if cx > 0 and cy < len(body):
+                body[cy] = body[cy][:cx - 1] + body[cy][cx:]
+                cx -= 1
+            elif cy > 0:
+                cx = len(body[cy - 1])
+                body[cy - 1] += body.pop(cy)
+                cy -= 1
+            save()
+        elif k == "UP":
+            cy = max(0, cy - 1)
+            body = cards[cur]["lines"]
+            cx = min(cx, len(body[cy]) if cy < len(body) else 0)
+        elif k == "DOWN":
+            body = cards[cur]["lines"]
+            cy = min(max(len(body) - 1, 0), cy + 1)
+            cx = min(cx, len(body[cy]) if cy < len(body) else 0)
+        elif k == "LEFT":
+            if cx > 0:
+                cx -= 1
+            elif cy > 0:
+                cy -= 1
+                cx = len(cards[cur]["lines"][cy])
+        elif k == "RIGHT":
+            body = cards[cur]["lines"]
+            line = body[cy] if cy < len(body) else ""
+            if cx < len(line):
+                cx += 1
+            elif cy < len(body):
+                cy += 1
+                cx = 0
+        elif len(k) == 1 and " " <= k <= "~":
+            body = cards[cur]["lines"]
+            while len(body) <= cy:
+                body.append("")
+            body[cy] = body[cy][:cx] + k + body[cy][cx:]
+            cx += 1
+            save()
 
 
 def dos_prompt_windows(ctx, term, keys):
